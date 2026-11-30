@@ -5,8 +5,8 @@
 # that number is MAJOR*100000 + MINOR*1000 + BUILD and must never go down.
 # The marker must stay the only vX.Y.Z(N) text in this file.
 APP_VERSION = "2.6.0"
-APP_BUILD = 2
-APP_UPDATE_MARKER = "v2.6.0(206002)"
+APP_BUILD = 3
+APP_UPDATE_MARKER = "v2.6.0(206003)"
 
 import json
 import re
@@ -2725,7 +2725,55 @@ def _ios_device_status_message():
         return "Waiting... (iOS: connect a trusted USB device)"
     return "Waiting... (iOS: install libimobiledevice/idevice_id or connect a trusted USB device)"
 
+# --- iOS: read logs like macOS Console (os_trace_relay) ---
+# tidevice/idevicesyslog read syslog_relay, which iOS fills with Default,
+# Error and Fault messages only.  os_trace_relay (what Console uses) also
+# carries Info and Debug, e.g. AppMetrica "AMAEventLogger ... Client event is
+# received".  The bridge keeps every Default+ line (so all tabs see the same
+# logs as before) and adds the Info/Debug lines written by the app's own
+# code (images inside the app bundle), printed in the tidevice line format.
+# Off by default; the "iOS Console log" button in Package Logcat turns it on.
+IOS_OS_TRACE_BRIDGE_MARKER = "eventinspector-ios-os-trace"
+IOS_OS_TRACE_BRIDGE_SOURCE = r'''# eventinspector-ios-os-trace
+import asyncio, os, sys
+from pymobiledevice3.lockdown import create_using_usbmux
+from pymobiledevice3.services.os_trace import OsTraceService
+LEVELS = {0: "Notice", 1: "Info", 2: "Debug", 3: "Notice", 0x10: "Error", 0x11: "Fault"}
+async def main(udid):
+    lockdown = await create_using_usbmux(serial=udid)
+    try:
+        host = str((lockdown.all_values or {}).get("DeviceName") or "iPhone")
+    except Exception:
+        host = "iPhone"
+    host = "-".join(host.split()) or "iPhone"
+    out = sys.stdout
+    async for e in OsTraceService(lockdown).syslog():
+        level = int(e.level)
+        image_path = e.image_name or ""
+        if level in (1, 2) and "/Bundle/Application/" not in image_path:
+            continue
+        proc = os.path.basename(e.filename or "") or "?"
+        image = os.path.basename(image_path) or proc
+        head = f"{proc}[{e.pid}]" if image == proc else f"{proc}({image})[{e.pid}]"
+        ts = e.timestamp
+        out.write(f"{ts:%b} {ts.day:2d} {ts:%H:%M:%S} {host} {head} <{LEVELS.get(level, 'Notice')}>: {e.message}\n")
+        out.flush()
+asyncio.run(main(sys.argv[1]))
+'''
+# Devices where the os_trace bridge gave no logs: read them with tidevice
+# until the mode is switched again or the app restarts.
+ios_os_trace_failed_devices = set()
+
+
+def _ios_os_trace_enabled():
+    return bool(_load_ui_settings().get("ios_os_trace", False))
+
+
 def _resolve_ios_syslog_command(device_id):
+    if _ios_os_trace_enabled() and device_id not in ios_os_trace_failed_devices:
+        python = _perf_ios_python()
+        if python:
+            return [python, "-u", "-c", IOS_OS_TRACE_BRIDGE_SOURCE, device_id]
     # Prefer tidevice for iOS syslog; discovery has already restricted the
     # device ID to a physical USB transport.
     tidevice = _resolve_ios_tool("tidevice")
@@ -4789,7 +4837,7 @@ HTML_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:,"> <!-- Fix lỗi Favicon 404 -->
-    <title>Event Inspector v2.6.0 (2)</title>
+    <title>Event Inspector v2.6.0 (3)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
     <style>
@@ -4990,7 +5038,7 @@ HTML_TEMPLATE = """
                     <div>
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-xl font-bold text-gray-700">Event Inspector</h1>
-                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (2)</span>
+                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (3)</span>
                         </div>
                         <p class="text-sm text-gray-500">Integrates Load Ads & Event Validation.</p>
                     </div>
@@ -5684,6 +5732,9 @@ HTML_TEMPLATE = """
                                 <button id="clearAppDataBtn" type="button" class="whitespace-nowrap bg-white hover:bg-red-50 text-red-600 border border-red-300 font-semibold text-xs py-2 px-3 rounded-lg h-9" title="Delete all data of the selected game on the connected device (Android: pm clear; iOS: Development builds only). The game starts like a fresh install.">Clear data</button>
                                 <button id="openPackageHistoryBtn" class="text-sm font-semibold py-2 px-3 rounded-lg transition-colors shadow-sm bg-slate-600 hover:bg-slate-700 text-white h-9">Recorded Log</button>
                             </div>
+                            <div id="iosOsTraceToggle" class="hidden flex justify-center mt-2">
+                                <button id="iosOsTraceBtn" type="button" data-on="{{ 'true' if ui_ios_os_trace else 'false' }}" class="whitespace-nowrap font-semibold text-[11px] py-1 px-3 rounded-lg border {% if ui_ios_os_trace %}bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600{% else %}bg-white hover:bg-slate-100 text-slate-700 border-slate-300{% endif %}" title="On: read iOS logs like the macOS Console app, so the game's Info/Debug lines (e.g. AppMetrica &quot;Client event is received&quot;) show too. Off: the normal syslog only. Every tab uses the same stream.">iOS Console log: {{ 'ON' if ui_ios_os_trace else 'OFF' }}</button>
+                            </div>
                         </div>
                         <div class="max-w-[980px] min-h-[120px] flex flex-col justify-start">
                             <div class="flex items-center justify-between gap-3 mb-1">
@@ -6000,6 +6051,31 @@ HTML_TEMPLATE = """
                 body: JSON.stringify({ hide_top: hidden }),
             }).catch(() => {});
         }
+        // iOS Info/Debug logs: os_trace (like macOS Console) or plain syslog.
+        // Saved on the server; the iOS log reader restarts in the new mode.
+        function renderIosOsTraceBtn(on) {
+            const btn = document.getElementById('iosOsTraceBtn');
+            if (!btn) return;
+            btn.dataset.on = on ? 'true' : 'false';
+            btn.textContent = `iOS Console log: ${on ? 'ON' : 'OFF'}`;
+            const onCls = ['bg-emerald-600', 'hover:bg-emerald-700', 'text-white', 'border-emerald-600'];
+            const offCls = ['bg-white', 'hover:bg-slate-100', 'text-slate-700', 'border-slate-300'];
+            btn.classList.remove(...(on ? offCls : onCls));
+            btn.classList.add(...(on ? onCls : offCls));
+        }
+        socket.on('ios_os_trace_mode', (data) => renderIosOsTraceBtn(Boolean(data && data.on)));
+        document.getElementById('iosOsTraceBtn')?.addEventListener('click', (event) => {
+            const btn = event.currentTarget;
+            const wasOn = btn.dataset.on === 'true';
+            btn.disabled = true;
+            fetch('/api/ui-settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ios_os_trace: !wasOn }),
+            }).then((res) => res.json()).then((data) => {
+                renderIosOsTraceBtn(data && typeof data.ios_os_trace === 'boolean' ? data.ios_os_trace : wasOn);
+            }).catch(() => renderIosOsTraceBtn(wasOn)).finally(() => { btn.disabled = false; });
+        });
         document.getElementById('toggleTopBtn')?.addEventListener('click', () => {
             applyTopHidden(!document.getElementById('appHeader')?.classList.contains('hidden'));
         });
@@ -6438,6 +6514,7 @@ HTML_TEMPLATE = """
         function syncPlatformUi() {
             const platform = activePlatform === 'ios' ? 'ios' : 'android';
             document.getElementById('startPackageLogIosFullBtn')?.classList.toggle('hidden', platform !== 'ios');
+            document.getElementById('iosOsTraceToggle')?.classList.toggle('hidden', platform !== 'ios');
             document.querySelectorAll('.sdk-check-panel').forEach(panel => {
                 panel.classList.toggle('hidden', panel.getAttribute('data-sdk-platform') !== platform);
             });
@@ -6552,6 +6629,7 @@ HTML_TEMPLATE = """
             if (persist) localStorage.setItem('eventInspectorPlatform', activePlatform);
             if (platformBtn) platformBtn.textContent = `Platform: ${platformLabel(activePlatform)}`;
             document.getElementById('startPackageLogIosFullBtn')?.classList.toggle('hidden', activePlatform !== 'ios');
+            document.getElementById('iosOsTraceToggle')?.classList.toggle('hidden', activePlatform !== 'ios');
             resetBrightSdkUiState();
             resetRuntimeUiForPlatformSwitch();
             socket.emit('set_platform', { platform: activePlatform, reset: !!persist });
@@ -11003,6 +11081,8 @@ def _read_stored_ui_settings():
                 stored["hide_top"] = raw["hide_top"]
             if raw.get("theme") in UI_THEMES:
                 stored["theme"] = raw["theme"]
+            if isinstance(raw.get("ios_os_trace"), bool):
+                stored["ios_os_trace"] = raw["ios_os_trace"]
     except (OSError, ValueError):
         pass
     return stored
@@ -11010,13 +11090,14 @@ def _read_stored_ui_settings():
 
 def _load_ui_settings():
     """Per-machine UI preferences (the desktop webview drops localStorage)."""
-    return {"zoom": UI_DEFAULT_ZOOM, "hide_top": False, "theme": "light", **_read_stored_ui_settings()}
+    return {"zoom": UI_DEFAULT_ZOOM, "hide_top": False, "theme": "light", "ios_os_trace": False,
+            **_read_stored_ui_settings()}
 
 
 @app.post('/api/ui-settings')
 def ui_settings_api():
     payload = request.get_json(silent=True)
-    if not isinstance(payload, dict) or not ({"zoom", "hide_top", "theme"} & payload.keys()):
+    if not isinstance(payload, dict) or not ({"zoom", "hide_top", "theme", "ios_os_trace"} & payload.keys()):
         return jsonify({"ok": False, "error": "invalid_settings"}), 400
     stored = _read_stored_ui_settings()
     if "zoom" in payload:
@@ -11035,6 +11116,12 @@ def ui_settings_api():
         if payload["theme"] not in UI_THEMES:
             return jsonify({"ok": False, "error": "invalid_theme"}), 400
         stored["theme"] = payload["theme"]
+    restart_ios_readers = False
+    if "ios_os_trace" in payload:
+        if not isinstance(payload["ios_os_trace"], bool):
+            return jsonify({"ok": False, "error": "invalid_ios_os_trace"}), 400
+        restart_ios_readers = payload["ios_os_trace"] != _load_ui_settings()["ios_os_trace"]
+        stored["ios_os_trace"] = payload["ios_os_trace"]
     # Write only what the user changed, so a later default (e.g. a new
     # default zoom) still reaches users who never picked a zoom level.
     path = _ui_settings_path()
@@ -11043,6 +11130,13 @@ def ui_settings_api():
     with open(tmp_path, "w", encoding="utf-8") as handle:
         json.dump(stored, handle)
     os.replace(tmp_path, path)
+    if restart_ios_readers:
+        # The device manager starts the readers again with the new mode.
+        _restart_ios_log_readers()
+    if "ios_os_trace" in payload:
+        # Every open window shows the same mode, so a stale button never
+        # turns the mode the wrong way.
+        socketio.emit('ios_os_trace_mode', {'on': stored["ios_os_trace"]})
     return jsonify({"ok": True, **_load_ui_settings()})
 
 
@@ -12894,6 +12988,7 @@ def index():
         HTML_TEMPLATE,
         ui_zoom=ui_zoom,
         ui_hide_top=ui_settings["hide_top"],
+        ui_ios_os_trace=ui_settings["ios_os_trace"],
         ui_dark=ui_settings["theme"] == "dark",
         indiez_logo=INDIEZ_LOGO_DATA_URI,
         package_quick_filters={p: _load_package_quick_filters(p)[0] for p in PACKAGE_QUICK_FILTER_PLATFORMS},
@@ -16067,13 +16162,17 @@ def adb_log_reader(device_id):
 def ios_log_reader(device_id):
     print(f"INFO: Starting iOS log reader for {device_id}")
     proc = None
+    is_os_trace = False
+    lines_seen = 0
     reader_thread = threading.current_thread()
     try:
         cmd = _resolve_ios_syslog_command(device_id)
         if not cmd:
             print("WARNING: No iOS syslog command found. Install idevicesyslog or tidevice.")
             return
-        print(f"INFO: iOS syslog command for {device_id}: {' '.join(cmd)}")
+        is_os_trace = IOS_OS_TRACE_BRIDGE_MARKER in " ".join(cmd)
+        print(f"INFO: iOS syslog command for {device_id}: "
+              f"{'os_trace (pymobiledevice3)' if is_os_trace else ' '.join(cmd)}")
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -16090,11 +16189,12 @@ def ios_log_reader(device_id):
             active_ios_log_processes[device_id] = proc
             active_ios_log_started_at[device_id] = time.time()
             active_ios_log_last_seen[device_id] = time.time()
-            active_ios_log_commands[device_id] = os.path.basename(cmd[0])
+            active_ios_log_commands[device_id] = "os_trace" if is_os_trace else os.path.basename(cmd[0])
 
         for raw_chunk in iter(proc.stdout.readline, ''):
             if not raw_chunk:
                 break
+            lines_seen += 1
             with lock:
                 active_ios_log_last_seen[device_id] = time.time()
             if active_platform != "ios":
@@ -16117,6 +16217,11 @@ def ios_log_reader(device_id):
     except Exception as e:
         print(f"iOS log reader error {device_id}: {e}")
     finally:
+        if is_os_trace and lines_seen == 0:
+            # pymobiledevice3 could not open os_trace on this phone: the next
+            # reader (started by the device manager) uses tidevice instead.
+            print(f"WARNING: iOS os_trace gave no logs for {device_id}; using syslog")
+            ios_os_trace_failed_devices.add(device_id)
         _flush_ios_event_log_buffer(device_id)
         _safe_runtime_call("iOS Package Log NUL flush", _flush_ios_package_log_frame_buffer, device_id)
         _safe_runtime_call("iOS Package Log line flush", _flush_ios_package_log_buffer, device_id)
@@ -16143,6 +16248,14 @@ def ios_log_reader(device_id):
                 proc.terminate()
             except Exception:
                 pass
+
+def _restart_ios_log_readers():
+    ios_os_trace_failed_devices.clear()
+    with lock:
+        device_ids = set(active_ios_log_readers) | set(active_ios_log_processes)
+    for device_id in device_ids:
+        _stop_ios_log_reader(device_id)
+
 
 def _stop_ios_log_reader(device_id):
     with lock:
@@ -17243,6 +17356,7 @@ def connect():
     socketio.emit('validator_status', {'active': validator_active})
     socketio.emit('platform_status', {'platform': active_platform})
     socketio.emit('profile_updated', _profile_payload(), to=request.sid)
+    socketio.emit('ios_os_trace_mode', {'on': _ios_os_trace_enabled()}, to=request.sid)
     socketio.emit('update_default_ad_events', _default_ad_event_payload())
     socketio.emit('update_price_rotation_table', list(price_rotation_logs))
     _emit_installation_id_state()
