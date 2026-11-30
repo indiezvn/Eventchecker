@@ -45,18 +45,18 @@ from openpyxl import Workbook
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CURRENT_RELEASE_VERSION = "2026-11-30-3-2.6.0-206003"
+CURRENT_RELEASE_VERSION = "2026-11-30-1-2.6.0-206002"
 # Series and update code of the published manifest payload.  The update code
 # is what installed apps compare (vSERIES(CODE) marker, manifest version tail).
 CURRENT_RELEASE_SERIES = "2.6.0"
-CURRENT_RELEASE_BUILD = 206003
+CURRENT_RELEASE_BUILD = 206002
 ROLLBACK_SOURCE_BUILD = 56
 # Version of the source being prepared.  It runs ahead of the published
 # payload until the release gate regenerates the manifest from the committed
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 3
+RELEASE_SOURCE_BUILD = 4
 
 
 def _update_code(series, build):
@@ -1167,126 +1167,6 @@ def test_clear_app_data() -> None:
         lc._pymobiledevice3_run, lc._perf_ios_python, lc.subprocess.run = original[0], original[1], original[2]
         lc.connected_devices_info[:] = original[3]
         lc.active_platform = original[4]
-
-
-def test_ios_os_trace_reader() -> None:
-    """iOS logs: os_trace (like macOS Console) adds the app's Info/Debug lines; a switch turns it off."""
-    import contextlib, datetime, io, tempfile
-    calls = []
-    original = (lc._ui_settings_path, lc._perf_ios_python, lc._resolve_ios_tool, lc._restart_ios_log_readers,
-                set(lc.ios_os_trace_failed_devices))
-    with tempfile.TemporaryDirectory() as tmp:
-        try:
-            lc._ui_settings_path = lambda: os.path.join(tmp, "ui_settings.json")
-            lc._perf_ios_python = lambda: "/venv/bin/python"
-            lc._resolve_ios_tool = lambda name: f"/bin/{name}" if name == "tidevice" else None
-            lc._restart_ios_log_readers = lambda: calls.append("restart")
-            lc.ios_os_trace_failed_devices.clear()
-            _assert(lc._load_ui_settings()["ios_os_trace"] is False, "os_trace must be off by default")
-            _assert_equal(lc._resolve_ios_syslog_command("udid-1"), ["/bin/tidevice", "-u", "udid-1", "syslog"],
-                          "off by default must read plain syslog")
-            client = lc.app.test_client()
-            _assert('id="iosOsTraceBtn" type="button" data-on="false"' in client.get("/").get_data(as_text=True),
-                    "the button must show OFF by default")
-            on = client.post("/api/ui-settings", json={"ios_os_trace": True}).get_json()
-            _assert(on["ok"] and on["ios_os_trace"] is True, f"switch on failed: {on}")
-            _assert_equal(calls, ["restart"], "switching the mode on must restart the iOS readers")
-            calls.clear()
-            _assert('id="iosOsTraceBtn" type="button" data-on="true"' in client.get("/").get_data(as_text=True),
-                    "the button must show ON")
-            cmd = lc._resolve_ios_syslog_command("udid-1")
-            _assert_equal((cmd[0], cmd[1], cmd[2], cmd[4]), ("/venv/bin/python", "-u", "-c", "udid-1"), "os_trace bridge command")
-            _assert(lc.IOS_OS_TRACE_BRIDGE_MARKER in cmd[3], "the bridge must carry its marker")
-            lc._perf_ios_python = lambda: ""
-            _assert_equal(lc._resolve_ios_syslog_command("udid-1"), ["/bin/tidevice", "-u", "udid-1", "syslog"],
-                          "without pymobiledevice3 the reader must use tidevice")
-            lc._perf_ios_python = lambda: "/venv/bin/python"
-            lc.ios_os_trace_failed_devices.add("udid-1")
-            _assert_equal(lc._resolve_ios_syslog_command("udid-1")[0], "/bin/tidevice", "a failed os_trace device must fall back")
-            lc.ios_os_trace_failed_devices.clear()
-
-            off = client.post("/api/ui-settings", json={"ios_os_trace": False}).get_json()
-            _assert(off["ok"] and off["ios_os_trace"] is False, f"switch off failed: {off}")
-            _assert_equal(calls, ["restart"], "switching the mode must restart the iOS readers")
-            _assert_equal(lc._resolve_ios_syslog_command("udid-1")[0], "/bin/tidevice", "off must read plain syslog")
-            client.post("/api/ui-settings", json={"ios_os_trace": False})
-            _assert_equal(calls, ["restart"], "an unchanged mode must not restart the readers")
-            _assert_equal(client.post("/api/ui-settings", json={"ios_os_trace": "yes"}).status_code, 400, "non-bool must be refused")
-            sent = []
-            original_emit = lc.socketio.emit
-            try:
-                lc.socketio.emit = lambda event, data=None, **kw: sent.append((event, data))
-                client.post("/api/ui-settings", json={"ios_os_trace": True})
-                client.post("/api/ui-settings", json={"zoom": 1.0})
-            finally:
-                lc.socketio.emit = original_emit
-            _assert_equal([e for e in sent if e[0] == "ios_os_trace_mode"], [("ios_os_trace_mode", {"on": True})],
-                          "a mode change must reach every open window (and only a mode change)")
-            client.post("/api/ui-settings", json={"ios_os_trace": False})
-            calls.clear()
-            _assert('id="iosOsTraceBtn" type="button" data-on="false"' in client.get("/").get_data(as_text=True),
-                    "the button must show the saved OFF state")
-        finally:
-            (lc._ui_settings_path, lc._perf_ios_python, lc._resolve_ios_tool, lc._restart_ios_log_readers) = original[:4]
-            lc.ios_os_trace_failed_devices.clear()
-            lc.ios_os_trace_failed_devices.update(original[4])
-
-    # Run the bridge against a fake device: Default+ lines always, Info/Debug only from the app bundle.
-    ts = datetime.datetime(2026, 11, 30, 15, 58, 9)
-    app_img = "/private/var/containers/Bundle/Application/X/PixelArt.app/Frameworks/UnityFramework.framework/UnityFramework"
-    entries = [
-        types.SimpleNamespace(pid=48297, timestamp=ts, level=1, image_name=app_img,
-                              filename="/private/var/containers/Bundle/Application/X/PixelArt.app/PixelArt",
-                              message="AMAEventLogger: Client event is received: level_start"),
-        types.SimpleNamespace(pid=48297, timestamp=ts, level=2, image_name="/usr/lib/libxpc.dylib",
-                              filename="/private/var/containers/Bundle/Application/X/PixelArt.app/PixelArt", message="xpc noise"),
-        types.SimpleNamespace(pid=77, timestamp=ts, level=0, image_name="/usr/libexec/maild",
-                              filename="/usr/libexec/maild", message="system notice"),
-        types.SimpleNamespace(pid=48297, timestamp=ts, level=0x10, image_name="/usr/lib/libxpc.dylib",
-                              filename="/private/var/containers/Bundle/Application/X/PixelArt.app/PixelArt", message="an error"),
-    ]
-
-    class FakeLockdown:
-        all_values = {"DeviceName": "Galaxy iphone"}
-
-    async def fake_usbmux(serial=None):
-        _assert_equal(serial, "udid-9", "the bridge must open the given device")
-        return FakeLockdown()
-
-    class FakeOsTrace:
-        def __init__(self, lockdown):
-            pass
-
-        async def syslog(self):
-            for entry in entries:
-                yield entry
-
-    fake_modules = {
-        "pymobiledevice3": types.ModuleType("pymobiledevice3"),
-        "pymobiledevice3.lockdown": types.SimpleNamespace(create_using_usbmux=fake_usbmux),
-        "pymobiledevice3.services": types.ModuleType("pymobiledevice3.services"),
-        "pymobiledevice3.services.os_trace": types.SimpleNamespace(OsTraceService=FakeOsTrace),
-    }
-    saved_modules = {name: sys.modules.get(name) for name in fake_modules}
-    saved_argv = sys.argv
-    buffer = io.StringIO()
-    try:
-        sys.modules.update(fake_modules)
-        sys.argv = ["-c", "udid-9"]
-        with contextlib.redirect_stdout(buffer):
-            exec(compile(lc.IOS_OS_TRACE_BRIDGE_SOURCE, "bridge", "exec"), {"__name__": "__main__"})
-    finally:
-        sys.argv = saved_argv
-        for name, module in saved_modules.items():
-            if module is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = module
-    _assert_equal(buffer.getvalue().splitlines(), [
-        "Nov 30 15:58:09 Galaxy-iphone PixelArt(UnityFramework)[48297] <Info>: AMAEventLogger: Client event is received: level_start",
-        "Nov 30 15:58:09 Galaxy-iphone maild[77] <Notice>: system notice",
-        "Nov 30 15:58:09 Galaxy-iphone PixelArt(libxpc.dylib)[48297] <Error>: an error",
-    ], "bridge output must keep Default+ lines and the app's Info lines in tidevice format")
 
 
 def test_ios_full_log_launch() -> None:
@@ -3252,10 +3132,10 @@ def test_ui_zoom_setting_contract() -> None:
             _assert('<div id="appHeader" class="bg-white rounded-xl shadow-md p-4 mb-4 flex-shrink-0">' in html, "header must be visible by default")
             _assert('>Hide Top</button>' in html and "function applyTopHidden(hidden)" in html, "Hide Top toggle is missing")
             # Hide Top alone must not pin the zoom: a later default must still apply.
-            _assert_equal(client.post("/api/ui-settings", json={"hide_top": True}).get_json(), {"ok": True, "zoom": 0.85, "hide_top": True, "theme": "light", "ios_os_trace": False}, "hide_top was not saved")
+            _assert_equal(client.post("/api/ui-settings", json={"hide_top": True}).get_json(), {"ok": True, "zoom": 0.85, "hide_top": True, "theme": "light"}, "hide_top was not saved")
             with open(settings_path, encoding="utf-8") as handle:
                 _assert_equal(json.load(handle), {"hide_top": True}, "only the values the user changed may be stored")
-            _assert_equal(client.post("/api/ui-settings", json={"zoom": 1.1}).get_json(), {"ok": True, "zoom": 1.1, "hide_top": True, "theme": "light", "ios_os_trace": False}, "zoom must save without resetting hide_top")
+            _assert_equal(client.post("/api/ui-settings", json={"zoom": 1.1}).get_json(), {"ok": True, "zoom": 1.1, "hide_top": True, "theme": "light"}, "zoom must save without resetting hide_top")
             _assert_equal(client.post("/api/ui-settings", json={"hide_top": "yes"}).status_code, 400, "non-boolean hide_top must be refused")
             _assert_equal(client.post("/api/ui-settings", json={}).status_code, 400, "an empty settings update must be refused")
             # Dark mode: light by default, saved server-side, rendered as <html class="dark">.
@@ -3268,7 +3148,7 @@ def test_ui_zoom_setting_contract() -> None:
             for needle in ("get('theme') === 'dark'", "event.source !== window.parent", "event.data.type !== 'eventinspector-theme'", "html.dark .card"):
                 _assert(needle in services_text, f"Services Checker dark mode contract missing: {needle}")
             _assert_equal(client.post("/api/ui-settings", json={"theme": "blue"}).status_code, 400, "unknown theme must be refused")
-            _assert_equal(client.post("/api/ui-settings", json={"theme": "dark"}).get_json(), {"ok": True, "zoom": 1.1, "hide_top": True, "theme": "dark", "ios_os_trace": False}, "theme was not saved")
+            _assert_equal(client.post("/api/ui-settings", json={"theme": "dark"}).get_json(), {"ok": True, "zoom": 1.1, "hide_top": True, "theme": "dark"}, "theme was not saved")
             html = client.get("/").get_data(as_text=True)
             _assert('data-ui-zoom="1.1" style="font-size: 17.6px;"' in html, "saved zoom is not rendered into the page")
             _assert('flex-shrink-0 hidden">' in html and '>Show Top</button>' in html, "saved hide_top is not rendered into the page")
@@ -6721,7 +6601,6 @@ TESTS: List[Callable[[], None]] = [
     test_ios_reader_singleton_contract,
     test_ios_transport_fallback_contract,
     test_ios_full_log_launch,
-    test_ios_os_trace_reader,
     test_clear_app_data,
     test_ios_discovery_grace_contract,
     test_ios_reader_liveness_contract,
