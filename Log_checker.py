@@ -5,8 +5,8 @@
 # that number is MAJOR*100000 + MINOR*1000 + BUILD and must never go down.
 # The marker must stay the only vX.Y.Z(N) text in this file.
 APP_VERSION = "2.6.0"
-APP_BUILD = 2
-APP_UPDATE_MARKER = "v2.6.0(206002)"
+APP_BUILD = 3
+APP_UPDATE_MARKER = "v2.6.0(206003)"
 
 import json
 import re
@@ -4789,7 +4789,7 @@ HTML_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:,"> <!-- Fix lỗi Favicon 404 -->
-    <title>Event Inspector v2.6.0 (2)</title>
+    <title>Event Inspector v2.6.0 (3)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
     <style>
@@ -4990,7 +4990,7 @@ HTML_TEMPLATE = """
                     <div>
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-xl font-bold text-gray-700">Event Inspector</h1>
-                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (2)</span>
+                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (3)</span>
                         </div>
                         <p class="text-sm text-gray-500">Integrates Load Ads & Event Validation.</p>
                     </div>
@@ -5681,7 +5681,6 @@ HTML_TEMPLATE = """
                             <div class="flex justify-center items-center gap-2 mt-3">
                                 <button id="startPackageLogBtn" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs py-2 px-4 rounded-lg h-9">Start</button>
                                 <button id="startPackageLogIosFullBtn" type="button" class="hidden whitespace-nowrap bg-violet-600 hover:bg-violet-700 text-white font-semibold text-xs py-2 px-4 rounded-lg h-9" title="iOS 26+: Start, then reopen the game (Development build) so its logs show values instead of &lt;private&gt; and Firebase DebugView is on. Every tab sees the full logs while this run of the game lasts.">Start (iOS 26+)</button>
-                                <button id="clearAppDataBtn" type="button" class="whitespace-nowrap bg-white hover:bg-red-50 text-red-600 border border-red-300 font-semibold text-xs py-2 px-3 rounded-lg h-9" title="Delete all data of the selected game on the connected device (Android: pm clear; iOS: Development builds only). The game starts like a fresh install.">Clear data</button>
                                 <button id="openPackageHistoryBtn" class="text-sm font-semibold py-2 px-3 rounded-lg transition-colors shadow-sm bg-slate-600 hover:bg-slate-700 text-white h-9">Recorded Log</button>
                             </div>
                         </div>
@@ -9962,60 +9961,6 @@ HTML_TEMPLATE = """
              return pkg;
         }
         startPackageLogBtn?.addEventListener('click', () => { startPackageLogFromInput(); });
-        // Clear data: Android `pm clear`; iOS empties a Development build's data container.
-        const CLEAR_DATA_ERRORS = {
-            no_device: 'Chưa có máy cắm USB.',
-            choose_device: 'Đang cắm nhiều máy: chọn máy ở Filter by Device trước.',
-            device_not_connected: 'Máy đang chọn không còn kết nối.',
-            search_required: 'Chọn hoặc nhập game trước.',
-            invalid_package: 'Package ID không hợp lệ (vd: com.indiez.nonogram).',
-            ios_tool_missing: 'Chưa có pymobiledevice3 (cài như ở tab Performance).',
-            app_not_found: 'Không tìm thấy game này trên iPhone.',
-            app_ambiguous: 'Có nhiều app khớp tên này, gõ cụ thể hơn.',
-            not_development_build: 'Chỉ xóa được dữ liệu bản Development trên iOS (TestFlight/App Store thì phải xóa app).',
-            clear_failed: 'Không xóa được dữ liệu.',
-            clear_incomplete: 'Đã xóa nhưng còn sót một phần dữ liệu.',
-            timeout: 'Xóa quá lâu, thử lại.',
-        };
-        document.getElementById('clearAppDataBtn')?.addEventListener('click', (event) => {
-            const btn = event.currentTarget;
-            if (btn.disabled) return;
-            const pkg = String(document.getElementById('packageIdInput')?.value || '').trim();
-            if (!pkg) { alert(CLEAR_DATA_ERRORS.search_required); return; }
-            const deviceId = (typeof selectedDevice !== 'undefined' && selectedDevice !== 'all') ? selectedDevice : '';
-            const target = deviceId ? ` trên máy ${deviceId}` : '';
-            const note = activePlatform === 'ios' ? '\\n(iOS: game sẽ bị tắt; Keychain giữ nguyên như khi xóa app.)' : '';
-            if (!confirm(`Xóa TOÀN BỘ dữ liệu của "${pkg}"${target}?\nKhông hoàn tác được.${note}`)) return;
-            const label = btn.textContent;
-            btn.disabled = true;
-            btn.textContent = 'Đang xóa...';
-            const send = (assumeStopped) => fetch('/api/clear-app-data', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ search: pkg, device_id: deviceId, assume_stopped: assumeStopped }),
-            }).then(r => r.json());
-            send(false)
-                .then(data => {
-                    // iOS below 17.4 (no Developer Disk Image): the game cannot be closed from here.
-                    if (data.error === 'stop_unavailable' && confirm(`Không tự tắt được ${data.name || pkg} trên iPhone này (iOS dưới 17.4).\nVuốt tắt game trên máy, rồi bấm OK để xóa dữ liệu.`)) {
-                        return send(true);
-                    }
-                    return data;
-                })
-                .then(data => {
-                    if (data.error === 'stop_unavailable') return;
-                    if (data.ok) {
-                        alert(`Đã xóa dữ liệu ${data.name || pkg}. Mở game lại sẽ như mới cài.`);
-                        return;
-                    }
-                    const message = CLEAR_DATA_ERRORS[data.error] || `Không xóa được: ${data.error || 'unknown'}`;
-                    const extra = data.left && data.left.length ? `\n\nCòn lại: ${data.left.join(', ')}` : (data.detail ? `\n\n${data.detail}` : '');
-                    alert(message + extra);
-                })
-                .catch(err => alert(`Không xóa được: ${err}`))
-                .finally(() => { btn.disabled = false; btn.textContent = label; });
-        });
-
         // iOS 26+: start capturing first, then reopen the game so it logs from its
         // first line without <private> (status shows on the button in the Stream window).
         document.getElementById('startPackageLogIosFullBtn')?.addEventListener('click', () => {
@@ -12156,129 +12101,6 @@ def ios_launch_full_logs_api():
     except subprocess.TimeoutExpired:
         return jsonify({"ok": False, "error": "timeout"}), 504
     result["device_id"] = device_id
-    return jsonify(result), (200 if result.get("ok") else 400)
-
-
-# --- Clear app data (Package Logcat "Clear data") ---
-# Android: `pm clear` (same as Settings > Clear storage; it also stops the app).
-# iOS: Development builds only - stop the game, then empty its data container
-# (Documents, Library, tmp) over house_arrest.  Keychain items survive, as they
-# do when the app is deleted and installed again.
-IOS_CLEAR_DATA_HELPER_SOURCE = r'''import asyncio, json, sys
-from pymobiledevice3.lockdown import create_using_usbmux
-from pymobiledevice3.services.house_arrest import HouseArrestService
-
-TOP = ("Documents", "Library", "tmp")
-
-async def main(udid, bundle):
-    lockdown = await create_using_usbmux(serial=udid)
-    removed, left = 0, []
-    async with await HouseArrestService.create(lockdown, bundle) as ha:
-        for top in TOP:
-            if await ha.exists("/" + top):
-                for name in await ha.listdir("/" + top):
-                    await ha.rm(f"/{top}/{name}", force=True)
-                    removed += 1
-        # iOS keeps a few system folders (Library/Caches, Library/Preferences); only report non-empty leftovers.
-        for top in TOP:
-            if await ha.exists("/" + top):
-                for name in await ha.listdir("/" + top):
-                    path = f"/{top}/{name}"
-                    if not (await ha.isdir(path) and not await ha.listdir(path)):
-                        left.append(path)
-    print(json.dumps({"removed": removed, "left": left}), flush=True)
-
-asyncio.run(main(sys.argv[1], sys.argv[2]))
-'''
-ANDROID_PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")
-
-
-def _ios_stop_app(device_id, executable):
-    """Stop the game before its data is cleared: "stopped", "not_running" or "unavailable".
-
-    The developer tools reach iOS 17.4+ through the no-root userspace tunnel;
-    older iOS needs a mounted Developer Disk Image, so it is often unavailable.
-    """
-    for tunnel in (["--userspace"], []):
-        listed = _pymobiledevice3_run(["developer", "dvt", "proclist", "--udid", device_id, *tunnel], 60)
-        try:
-            processes = json.loads(listed.stdout or "")
-        except ValueError:
-            continue
-        pids = [p.get("pid") for p in processes if isinstance(p, dict) and p.get("name") == executable and p.get("pid")]
-        for pid in pids:
-            _pymobiledevice3_run(["developer", "dvt", "kill", "--udid", device_id, *tunnel, str(pid)], 60)
-        return "stopped" if pids else "not_running"
-    return "unavailable"
-
-
-def _ios_clear_app_data(device_id, search, assume_stopped=False):
-    listed = _pymobiledevice3_run(["apps", "list", "--udid", device_id, "-t", "User"], 60)
-    try:
-        apps = json.loads(listed.stdout or "{}")
-    except ValueError:
-        return {"ok": False, "error": "apps_list_failed", "detail": (listed.stderr or "")[-300:]}
-    bundle_id, info = _ios_find_app(apps, search)
-    if not bundle_id:
-        return {"ok": False, "error": "app_ambiguous" if info else "app_not_found", "candidates": info or []}
-    if (info.get("Entitlements") or {}).get("get-task-allow") is not True:
-        return {"ok": False, "error": "not_development_build", "bundle_id": bundle_id, "signer": info.get("SignerIdentity") or ""}
-    name = info.get("CFBundleDisplayName") or info.get("CFBundleName") or bundle_id
-    stopped = _ios_stop_app(device_id, info.get("CFBundleExecutable") or "")
-    if stopped == "unavailable" and not assume_stopped:
-        # A running game keeps its data in memory and writes it back: never clear under it.
-        return {"ok": False, "error": "stop_unavailable", "bundle_id": bundle_id, "name": name}
-    python = _perf_ios_python()
-    result = subprocess.run([python, "-c", IOS_CLEAR_DATA_HELPER_SOURCE, device_id, bundle_id], capture_output=True,
-                            text=True, encoding="utf-8", errors="replace", timeout=180, creationflags=creation_flags)
-    summary = None
-    for line in reversed((result.stdout or "").splitlines()):
-        try:
-            summary = json.loads(line)
-            break
-        except ValueError:
-            continue
-    if result.returncode != 0 or not isinstance(summary, dict):
-        return {"ok": False, "error": "clear_failed", "bundle_id": bundle_id, "detail": (result.stderr or "")[-400:]}
-    return {"ok": not summary.get("left"), "error": "clear_incomplete" if summary.get("left") else "",
-            "bundle_id": bundle_id, "name": name, "stopped": stopped, **summary}
-
-
-def _android_clear_app_data(device_id, package):
-    if not ANDROID_PACKAGE_RE.match(package):
-        return {"ok": False, "error": "invalid_package"}
-    result = subprocess.run([ADB_EXECUTABLE, "-s", device_id, "shell", "pm", "clear", package], capture_output=True,
-                            text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=creation_flags)
-    output = ((result.stdout or "") + (result.stderr or "")).strip()
-    if "Success" in output:
-        return {"ok": True, "name": package, "bundle_id": package}
-    return {"ok": False, "error": "clear_failed", "detail": output[-300:]}
-
-
-@app.post('/api/clear-app-data')
-def clear_app_data_api():
-    payload = request.get_json(silent=True) or {}
-    platform = "ios" if active_platform == "ios" else "android"
-    search = str(payload.get("search") or "").strip()
-    ids = [d.get("id") for d in connected_devices_info if d.get("platform") == platform and d.get("id")]
-    device_id = str(payload.get("device_id") or "").strip()
-    if device_id and device_id not in ids:
-        return jsonify({"ok": False, "error": "device_not_connected"}), 400
-    if not device_id:
-        if len(ids) != 1:
-            return jsonify({"ok": False, "error": "choose_device" if ids else "no_device"}), 400
-        device_id = ids[0]
-    if not search:
-        return jsonify({"ok": False, "error": "search_required"}), 400
-    try:
-        result = (_ios_clear_app_data(device_id, search, assume_stopped=payload.get("assume_stopped") is True)
-                  if platform == "ios" else _android_clear_app_data(device_id, search))
-    except RuntimeError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 400
-    except subprocess.TimeoutExpired:
-        return jsonify({"ok": False, "error": "timeout"}), 504
-    result.update({"device_id": device_id, "platform": platform})
-    logging.info("Clear app data %s on %s (%s): %s", search, device_id, platform, result.get("error") or "ok")
     return jsonify(result), (200 if result.get("ok") else 400)
 
 
