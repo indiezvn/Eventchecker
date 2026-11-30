@@ -2,7 +2,7 @@
 
 #define MyAppName "Event Inspector"
 #ifndef MyAppVersion
-#define MyAppVersion "2.6.0.1"
+#define MyAppVersion "2.6.0.2"
 #endif
 #define MyAppPublisher ""
 #define MyAppURL ""

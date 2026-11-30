@@ -56,7 +56,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 1
+RELEASE_SOURCE_BUILD = 2
 
 
 def _update_code(series, build):
@@ -1073,6 +1073,100 @@ def test_ios_reader_singleton_contract() -> None:
         "active_ios_log_readers.get(device_id) is thread" in source,
         "iOS reader shutdown must not remove a replacement reader",
     )
+
+
+def test_clear_app_data() -> None:
+    """Package Logcat "Clear data": Android pm clear; iOS empties a Development build's container."""
+    apps = {
+        "com.indiez.nonogram": {"CFBundleExecutable": "PixelArt", "CFBundleDisplayName": "Pixel Art",
+                                "Entitlements": {"get-task-allow": True}},
+        "com.indiez.tf": {"CFBundleExecutable": "TfGame", "Entitlements": {"get-task-allow": False}},
+    }
+    calls, adb_calls = [], []
+
+    def fake_pmd3(args, timeout):
+        calls.append(list(args))
+        if args[:2] == ["apps", "list"]:
+            return types.SimpleNamespace(stdout=json.dumps(apps), stderr="", returncode=0)
+        if args[:3] == ["developer", "dvt", "proclist"]:
+            return types.SimpleNamespace(stdout=json.dumps([{"pid": 3938, "name": "PixelArt"}, {"pid": 1, "name": "launchd"}]), stderr="", returncode=0)
+        return types.SimpleNamespace(stdout="", stderr="", returncode=0)
+
+    def fake_run(command, **kwargs):
+        if command[:2] == ["/fake/python", "-c"]:
+            calls.append(["helper", command[3], command[4]])
+            return types.SimpleNamespace(stdout='noise\n{"removed": 25, "left": []}\n', stderr="Event loop is closed", returncode=0)
+        if command[0] == lc.ADB_EXECUTABLE:
+            adb_calls.append(list(command))
+            return types.SimpleNamespace(stdout="Success\n", stderr="", returncode=0)
+        raise AssertionError(f"unexpected command {command}")
+
+    original = (lc._pymobiledevice3_run, lc._perf_ios_python, lc.subprocess.run, list(lc.connected_devices_info), lc.active_platform)
+    try:
+        lc._pymobiledevice3_run = fake_pmd3
+        lc._perf_ios_python = lambda: "/fake/python"
+        lc.subprocess.run = fake_run
+        client = lc.app.test_client()
+
+        lc.active_platform = "ios"
+        lc.connected_devices_info[:] = [{"id": "00008110-00067D613C7B801E", "platform": "ios"}]
+        ok = client.post("/api/clear-app-data", json={"search": "PixelArt"}).get_json()
+        _assert(ok["ok"] and ok["removed"] == 25 and ok["stopped"] and ok["bundle_id"] == "com.indiez.nonogram", f"iOS clear failed: {ok}")
+        _assert(["developer", "dvt", "kill", "--udid", "00008110-00067D613C7B801E", "--userspace", "3938"] in calls,
+                "the running game must be stopped before its data is cleared")
+        _assert(calls.index(["helper", "00008110-00067D613C7B801E", "com.indiez.nonogram"]) > calls.index(
+            ["developer", "dvt", "kill", "--udid", "00008110-00067D613C7B801E", "--userspace", "3938"]), "stop first, then clear")
+        _assert_equal(ok["stopped"], "stopped", "the stop result must be reported")
+        # iOS below 17.4 without a Developer Disk Image: no proclist, so never clear under a running game.
+        proclist_ok = {"value": False}
+        original_fake = lc._pymobiledevice3_run
+
+        def fake_old_ios(args, timeout):
+            if args[:3] == ["developer", "dvt", "proclist"]:
+                calls.append(list(args))
+                return types.SimpleNamespace(stdout="No-root userspace tunnel unavailable", stderr="", returncode=1)
+            return original_fake(args, timeout)
+
+        lc._pymobiledevice3_run = fake_old_ios
+        calls.clear()
+        held = client.post("/api/clear-app-data", json={"search": "PixelArt"})
+        _assert_equal((held.status_code, held.get_json()["error"]), (400, "stop_unavailable"), "an unstoppable game must not be cleared")
+        _assert(not any(c[0] == "helper" for c in calls), "nothing may be cleared before the user closes the game")
+        _assert(["developer", "dvt", "proclist", "--udid", "00008110-00067D613C7B801E"] in calls,
+                "without the userspace tunnel the direct developer service must be tried too")
+        confirmed = client.post("/api/clear-app-data", json={"search": "PixelArt", "assume_stopped": True}).get_json()
+        _assert(confirmed["ok"] and confirmed["stopped"] == "unavailable", f"clear after the user closed the game failed: {confirmed}")
+        _assert("return send(true);" in client.get("/").get_data(as_text=True), "the UI must ask the user to close the game, then clear")
+        lc._pymobiledevice3_run = original_fake
+        calls.clear()
+        refused = client.post("/api/clear-app-data", json={"search": "TfGame"})
+        _assert_equal((refused.status_code, refused.get_json()["error"]), (400, "not_development_build"), "TestFlight builds cannot be cleared")
+        _assert(not any(c[0] == "helper" for c in calls), "a refused app must not be touched")
+        _assert('for top in TOP:' in lc.IOS_CLEAR_DATA_HELPER_SOURCE and '("Documents", "Library", "tmp")' in lc.IOS_CLEAR_DATA_HELPER_SOURCE,
+                "iOS clear must empty Documents, Library and tmp")
+
+        lc.active_platform = "android"
+        lc.connected_devices_info[:] = [{"id": "R5CR1282PAK", "platform": "android"}]
+        ok = client.post("/api/clear-app-data", json={"search": "com.indiez.nonogram"}).get_json()
+        _assert(ok["ok"] and ok["platform"] == "android", f"Android clear failed: {ok}")
+        _assert_equal(adb_calls[-1], [lc.ADB_EXECUTABLE, "-s", "R5CR1282PAK", "shell", "pm", "clear", "com.indiez.nonogram"],
+                      "Android must use pm clear")
+        bad = client.post("/api/clear-app-data", json={"search": "com.x; rm -rf /"})
+        _assert_equal(bad.get_json()["error"], "invalid_package", "a non-package value must be refused")
+        lc.connected_devices_info[:] = []
+        _assert_equal(client.post("/api/clear-app-data", json={"search": "com.indiez.nonogram"}).get_json()["error"],
+                      "no_device", "no device must be reported")
+
+        html = client.get("/").get_data(as_text=True)
+        _assert('id="clearAppDataBtn"' in html and ">Clear data</button>" in html, "Clear data button is missing")
+        _assert(html.index('id="startPackageLogBtn"') < html.index('id="clearAppDataBtn"') < html.index('id="openPackageHistoryBtn"'),
+                "Clear data must sit with the Start buttons")
+        _assert("if (!confirm(" in html and "fetch('/api/clear-app-data'" in html, "Clear data must ask before deleting")
+        _assert("'\\n(iOS: game" in html, "JS string must keep \\n escaped")
+    finally:
+        lc._pymobiledevice3_run, lc._perf_ios_python, lc.subprocess.run = original[0], original[1], original[2]
+        lc.connected_devices_info[:] = original[3]
+        lc.active_platform = original[4]
 
 
 def test_ios_full_log_launch() -> None:
@@ -6507,6 +6601,7 @@ TESTS: List[Callable[[], None]] = [
     test_ios_reader_singleton_contract,
     test_ios_transport_fallback_contract,
     test_ios_full_log_launch,
+    test_clear_app_data,
     test_ios_discovery_grace_contract,
     test_ios_reader_liveness_contract,
     test_android_logcat_reconnect_cursor_contract,
