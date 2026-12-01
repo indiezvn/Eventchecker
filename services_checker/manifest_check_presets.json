@@ -105,7 +105,7 @@
     ],
     "appmetrica_unity_version": "unity-6.10.0"
   },
-  "C-193-Android": {
+  "C-194-Android": {
     "platform": "android",
     "manifest": {
       "Compile SDK Version": "36",
