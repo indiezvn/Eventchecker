@@ -37,11 +37,11 @@
       "Prado - MAX\t2.0.1"
     ]
   },
-  "C-193-iOS": {
+  "C-194-iOS": {
     "platform": "ios",
     "lines": [
       "Kidoz Adapter\tSkip",
-      "Kidoz SDK\t10.1.5",
+      "Kidoz SDK\tSkip",
       "Yeahmobi/ Maticoo Adapter\t2.3.1",
       "Yeahmobi/ Maticoo SDK\t2.3.1",
       "TaurusX SDK\t1.19.0",
