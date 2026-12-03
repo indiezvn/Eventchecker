@@ -139,5 +139,40 @@
       "{{PACKAGE_NAME}}.permission.C2D_MESSAGE"
     ],
     "appmetrica_unity_version": "unity-6.10.0"
+  },
+  "C-195-Android": {
+    "platform": "android",
+    "manifest": {
+      "Compile SDK Version": "36",
+      "Compile SDK Version Codename": "16",
+      "Min SDK Version": "26",
+      "Platform Build Version Code": "36",
+      "Platform Build Version Name": "16",
+      "Target SDK Version": "36"
+    },
+    "permissions": [
+      "android.permission.ACCESS_ADSERVICES_AD_ID",
+      "android.permission.ACCESS_ADSERVICES_ATTRIBUTION",
+      "android.permission.ACCESS_ADSERVICES_CUSTOM_AUDIENCE",
+      "android.permission.ACCESS_ADSERVICES_TOPICS",
+      "android.permission.ACCESS_NETWORK_STATE",
+      "android.permission.ACCESS_WIFI_STATE",
+      "android.permission.FOREGROUND_SERVICE",
+      "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+      "android.permission.INTERNET",
+      "android.permission.POST_NOTIFICATIONS",
+      "android.permission.REORDER_TASKS",
+      "android.permission.VIBRATE",
+      "android.permission.WAKE_LOCK",
+      "com.amazon.privacypass.ATTEST",
+      "com.android.vending.BILLING",
+      "com.android.vending.CHECK_LICENSE",
+      "com.google.android.c2dm.permission.RECEIVE",
+      "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+      "com.google.android.gms.permission.AD_ID",
+      "{{PACKAGE_NAME}}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+      "{{PACKAGE_NAME}}.permission.C2D_MESSAGE"
+    ],
+    "appmetrica_unity_version": "unity-6.10.0"
   }
 }

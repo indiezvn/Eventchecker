@@ -30,5 +30,8 @@
   "Xiaomi Install Referrer": "com.miui.referrer:homereferrer",
   "Samsung Install Referrer": "store.galaxy.samsung.installreferrer:samsung_galaxystore_install_referrer",
   "Ascendx Prebid": "com.knorex:knorex-sdk-unity",
-  "Voodoo - MAX": "io.adn:adn-applovin-adapter"
+  "Voodoo - MAX": "io.adn:adn-applovin-adapter",
+  "Adsurge - MAX": "com.adsurge.sdk:adapter-for-max",
+  "Adsurge adapter": "com.adsurge.sdk:adn-sdk",
+  "Adsurge SDK": "com.adsurge.sdk:adapter-for-levelplay"
 }
