@@ -122,7 +122,7 @@
     "lines": [
       "Ads Network\tAdapter\tNative",
       "IronSource\t9.8.0\t9.8.0",
-      "AppLovin\tRemoved\tRemoved",
+      "AppLovin\t\tRemoved",
       "BidMachine\t5.9.0\t3.8.0",
       "Bigo Ads\t5.15.0\t6.2.0",
       "Chartboost\t5.12.0\t9.14.1",
