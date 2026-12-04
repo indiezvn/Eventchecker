@@ -1,0 +1,322 @@
+{
+  "IronSource": {
+    "adapter": "com.unity3d.ads-mediation:mediation-sdk",
+    "native": "com.unity3d.ads-mediation:mediation-sdk",
+    "unity": "skip"
+  },
+  "AppLovin": {
+    "adapter": "com.unity3d.ads-mediation:applovin-adapter",
+    "native": "com.applovin:applovin-sdk",
+    "unity": "skip"
+  },
+  "BidMachine": {
+    "adapter": "com.unity3d.ads-mediation:bidmachine-adapter",
+    "native": "io.bidmachine:ads"
+  },
+  "Bigo Ads": {
+    "adapter": "com.unity3d.ads-mediation:bigo-adapter",
+    "native": "com.bigossp:bigo-ads"
+  },
+  "Chartboost": {
+    "adapter": "com.unity3d.ads-mediation:chartboost-adapter",
+    "native": "com.chartboost:chartboost-sdk"
+  },
+  "Digital Turbine (fyber)": {
+    "adapter": "com.unity3d.ads-mediation:fyber-adapter",
+    "native": "com.fyber:marketplace-sdk"
+  },
+  "Google (AdMob and Ad Manager)": {
+    "adapter": "com.unity3d.ads-mediation:admob-adapter",
+    "native": "com.google.android.gms:play-services-ads"
+  },
+  "HyprMX": {
+    "adapter": "com.unity3d.ads-mediation:hyprmx-adapter",
+    "native": "com.hyprmx.android:HyprMX-SDK"
+  },
+  "InMobi": {
+    "adapter": "com.unity3d.ads-mediation:inmobi-adapter",
+    "native": "com.inmobi.monetization:inmobi-ads-kotlin"
+  },
+  "LINE Ads": {
+    "adapter": "com.unity3d.ads-mediation:line-adapter",
+    "native": "com.linecorp.adsnetwork:fivead"
+  },
+  "Liftoff Monetization (vungle)": {
+    "adapter": "com.unity3d.ads-mediation:vungle-adapter",
+    "native": "com.vungle:vungle-ads"
+  },
+  "Meta Audience Network": {
+    "adapter": "com.unity3d.ads-mediation:facebook-adapter",
+    "native": "com.facebook.android:audience-network-sdk"
+  },
+  "Mintegral": {
+    "adapter": "com.unity3d.ads-mediation:mintegral-adapter",
+    "native": "com.mbridge.msdk.oversea:mbridge_android_sdk"
+  },
+  "Mobilefuse": {
+    "adapter": "com.unity3d.ads-mediation:mobilefuse-adapter",
+    "native": "com.mobilefuse.sdk:mobilefuse-sdk-core"
+  },
+  "Moloco": {
+    "adapter": "com.unity3d.ads-mediation:moloco-adapter",
+    "native": "com.moloco.sdk:moloco-sdk"
+  },
+  "myTarget (VK Ads)": {
+    "adapter": "com.unity3d.ads-mediation:mytarget-adapter",
+    "native": "com.my.target:mytarget-sdk"
+  },
+  "Ogury": {
+    "adapter": "com.unity3d.ads-mediation:ogury-adapter",
+    "native": "co.ogury:ogury-sdk"
+  },
+  "Pangle": {
+    "adapter": "com.unity3d.ads-mediation:pangle-adapter",
+    "native": "com.pangle.global:pag-sdk"
+  },
+  "PubMatic (OpenWrap)": {
+    "adapter": "com.unity3d.ads-mediation:pubmatic-adapter",
+    "native": "com.pubmatic.sdk:openwrap"
+  },
+  "SuperAwesome": {
+    "adapter": "com.unity3d.ads-mediation:superawesome-adapter",
+    "native": "tv.superawesome.sdk.publisher:superawesome"
+  },
+  "UnityAds": {
+    "adapter": "com.unity3d.ads-mediation:unityads-adapter",
+    "native": "com.unity3d.ads:unity-ads"
+  },
+  "Verve / Pubnative": {
+    "adapter": "com.unity3d.ads-mediation:verve-adapter",
+    "native": "net.pubnative:hybid.sdk"
+  },
+  "Voodoo": {
+    "adapter": "com.unity3d.ads-mediation:voodoo-adapter",
+    "native": "io.adn:adn-sdk"
+  },
+  "Yandex": {
+    "adapter": "com.unity3d.ads-mediation:yandex-adapter",
+    "native": "com.yandex.android:mobileads"
+  },
+  "YSO": {
+    "adapter": "com.unity3d.ads-mediation:yso-adapter",
+    "native": "com.ysocorp:ysonetwork"
+  },
+  "Ascendx": {
+    "adapter": "com.knorex:ascendx-mobile-sdk-levelplay-v9-custom-adapter",
+    "native": "com.knorex:knorex-sdk-plugin-renders"
+  },
+  "Kidoz": {
+    "adapter": "net.kidoz.sdk:kidoz-android-ironsource-adapter",
+    "native": "net.kidoz.sdk:kidoz-android-native"
+  },
+  "Yeahmobi/ Maticoo": {
+    "adapter": "io.github.maticooads:maticoo-adapter-ironsource",
+    "native": "io.github.maticooads:maticoo-android-sdk"
+  },
+  "TaurusX": {
+    "adapter": "com.ironsource.mediation:taurusXAdapters",
+    "native": "com.taurusx.tax:ads"
+  },
+  "Adsurge": {
+    "adapter": "com.adsurge.sdk:adapter-for-levelplay",
+    "native": "com.adsurge.sdk:adn-sdk"
+  },
+  "LevelPlay / ironSource - MAX": {
+    "adapter": "com.applovin.mediation:ironsource-adapter"
+  },
+  "MAX / AppLovin - MAX": {
+    "native": "com.applovin:applovin-sdk"
+  },
+  "BidMachine - MAX": {
+    "adapter": "com.applovin.mediation:bidmachine-adapter"
+  },
+  "Bigo Ads - MAX": {
+    "adapter": "com.applovin.mediation:bigoads-adapter"
+  },
+  "Chartboost - MAX": {
+    "adapter": "com.applovin.mediation:chartboost-adapter"
+  },
+  "Digital Turbine (fyber) - MAX": {
+    "adapter": "com.applovin.mediation:fyber-adapter"
+  },
+  "Google (AdMob and Ad Manager) - MAX": {
+    "adapter": "com.applovin.mediation:google-adapter"
+  },
+  "InMobi - MAX": {
+    "adapter": "com.applovin.mediation:inmobi-adapter"
+  },
+  "LINE Ads - MAX": {
+    "adapter": "com.applovin.mediation:line-adapter"
+  },
+  "Liftoff Monetization (vungle) - MAX": {
+    "adapter": "com.applovin.mediation:vungle-adapter"
+  },
+  "Meta Audience Network - MAX": {
+    "adapter": "com.applovin.mediation:facebook-adapter"
+  },
+  "Mintegral - MAX": {
+    "adapter": "com.applovin.mediation:mintegral-adapter"
+  },
+  "Mobilefuse - MAX": {
+    "adapter": "com.applovin.mediation:mobilefuse-adapter",
+    "native": "com.mobilefuse.sdk:mobilefuse-sdk-core",
+    "init": [
+      "adapter"
+    ]
+  },
+  "Moloco - MAX": {
+    "adapter": "com.applovin.mediation:moloco-adapter"
+  },
+  "Ogury - MAX": {
+    "adapter": "com.applovin.mediation:ogury-presage-adapter"
+  },
+  "Pangle (Tiktok) - MAX": {
+    "adapter": "com.applovin.mediation:bytedance-adapter"
+  },
+  "PubMatic (OpenWrap) - MAX": {
+    "adapter": "com.applovin.mediation:pubmatic-adapter"
+  },
+  "UnityAds - MAX": {
+    "adapter": "com.applovin.mediation:unityads-adapter"
+  },
+  "Verve / Pubnative - MAX": {
+    "adapter": "com.applovin.mediation:verve-adapter"
+  },
+  "Voodoo - MAX": {
+    "adapter": "com.applovin.mediation:helix-adapter|io.adn:adn-applovin-adapter"
+  },
+  "Yandex - MAX": {
+    "adapter": "com.applovin.mediation:yandex-adapter"
+  },
+  "YSO - MAX": {
+    "adapter": "com.applovin.mediation:yso-network-adapter"
+  },
+  "Ascendx - MAX": {
+    "adapter": "com.knorex:ascendx-mobile-sdk-max-custom-adapter"
+  },
+  "Yeahmobi/ Maticoo - MAX": {
+    "adapter": "io.github.maticooads:maticoo-adapter-max"
+  },
+  "TaurusX - MAX": {
+    "adapter": "com.applovin.mediation:taurusXAdapters"
+  },
+  "Prado - MAX": {
+    "adapter": "co.prado.sdk:prado-android-applovin-adapter"
+  },
+  "Adsurge - MAX": {
+    "adapter": "com.adsurge.sdk:adapter-for-max",
+    "native": "com.adsurge.sdk:adn-sdk"
+  },
+  "Odeeo": {
+    "adapter": "io.odeeo:odeeo-sdk"
+  },
+  "Adjust": {
+    "native": "com.adjust.sdk:adjust-android",
+    "unity": "skip"
+  },
+  "Adjust Xiaomi Referrer": {
+    "native": "com.adjust.sdk:adjust-android-xiaomi-referrer"
+  },
+  "Xiaomi Install Referrer": {
+    "native": "com.miui.referrer:homereferrer"
+  },
+  "Adjust Samsung Referrer": {
+    "native": "com.adjust.sdk:adjust-android-samsung-referrer"
+  },
+  "Samsung Install Referrer": {
+    "native": "store.galaxy.samsung.installreferrer:samsung_galaxystore_install_referrer"
+  },
+  "Adjust Vivo Referrer": {
+    "native": "com.adjust.sdk:adjust-android-vivo-referrer"
+  },
+  "Adjust Meta Referrer": {
+    "native": "com.adjust.sdk:adjust-android-meta-referrer"
+  },
+  "Adjust Google LVL": {
+    "native": "com.adjust.sdk:adjust-android-google-lvl"
+  },
+  "Firebase Analytics": {
+    "native": "com.google.firebase:firebase-analytics"
+  },
+  "Firebase Cloud Messaging": {
+    "native": "com.google.firebase:firebase-messaging"
+  },
+  "Firebase Crashlytics": {
+    "native": "com.google.firebase:firebase-crashlytics"
+  },
+  "Firebase Installations": {
+    "native": "com.google.firebase:firebase-installations"
+  },
+  "Firebase Remote Config": {
+    "native": "com.google.firebase:firebase-config",
+    "unity": "com.google.firebase:firebase-config-unity"
+  },
+  "Firebase Performance Monitoring": {
+    "native": "com.google.firebase:firebase-perf",
+    "adapter": "skip"
+  },
+  "com.google.android.play:app-update": {
+    "native": "com.google.android.play:app-update",
+    "unity": "skip"
+  },
+  "com.google.android.play:review": {
+    "native": "com.google.android.play:review",
+    "unity": "skip"
+  },
+  "com.google.android.gms:play-services-appset": {
+    "native": "com.google.android.gms:play-services-appset"
+  },
+  "com.google.android.gms:play-services-ads-identifier": {
+    "native": "com.google.android.gms:play-services-ads-identifier"
+  },
+  "com.android.installreferrer:installreferrer": {
+    "native": "com.android.installreferrer:installreferrer"
+  },
+  "androidx.recyclerview:recyclerview": {
+    "native": "androidx.recyclerview:recyclerview"
+  },
+  "androidx.browser:browser": {
+    "native": "androidx.browser:browser"
+  },
+  "androidx.legacy:legacy-support-v4": {
+    "native": "androidx.legacy:legacy-support-v4"
+  },
+  "com.google.play.assetdelivery": {
+    "native": "com.google.android.play:asset-delivery",
+    "unity": "apk:Google Play Asset Delivery (Unity)"
+  },
+  "Google UMP SDK": {
+    "native": "com.google.android.ump:user-messaging-platform"
+  },
+  "Facebook SDK": {
+    "native": "com.facebook.android:facebook-core",
+    "unity": "module:facebook-android-wrapper"
+  },
+  "AppMetrica SDK": {
+    "native": "io.appmetrica.analytics:analytics"
+  },
+  "Google Billing": {
+    "adapter": "com.android.billingclient:billing"
+  },
+  "AppMetrica Unity": {
+    "unity": "apk:Appmetrica Unity version"
+  },
+  "Compile SDK Version": {
+    "adapter": "manifest:Compile SDK Version"
+  },
+  "Compile SDK Version Codename": {
+    "adapter": "manifest:Compile SDK Version Codename"
+  },
+  "Min SDK Version": {
+    "adapter": "manifest:Min SDK Version"
+  },
+  "Platform Build Version Code": {
+    "adapter": "manifest:Platform Build Version Code"
+  },
+  "Platform Build Version Name": {
+    "adapter": "manifest:Platform Build Version Name"
+  },
+  "Target SDK Version": {
+    "adapter": "manifest:Target SDK Version"
+  }
+}
