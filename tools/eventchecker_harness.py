@@ -56,7 +56,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 3
+RELEASE_SOURCE_BUILD = 4
 
 
 def _update_code(series, build):
@@ -366,6 +366,72 @@ def test_sdk_exact_contracts() -> None:
     _assert_equal(lc._extract_sdk_comparable_version(ios_line), "12.12.0", "ios crashlytics version should stay exact")
 
 
+def test_sdk_check_crashlytics_only_game_package() -> None:
+    """SDK Check Android: Crashlytics version from the game, not Samsung Game Launcher or other apps."""
+    saved = (lc.active_platform, lc.connected_devices_info, lc.sdk_check_active, lc.sdk_check_expected_map,
+             lc.sdk_check_expected_order, lc.sdk_check_runtime_state, lc.sdk_check_current_network,
+             lc.target_package_name, dict(lc.installation_id_state), lc._emit_sdk_check_results)
+    emitted = []
+    dev = "R5CR1282PAK"
+    game = next(iter(lc.ANDROID_PACKAGE_GAME_CODES))
+
+    def line(version, package):
+        return f"12-01 15:53:26.283  4442  4442 I FirebaseCrashlytics: Initializing Firebase Crashlytics {version} for {package}"
+
+    def shown():
+        block = lc.sdk_check_runtime_state.get(dev, {}).get("firebasecrashlytics") or {}
+        return block.get("sdk_version", "")
+
+    try:
+        lc.active_platform = "android"
+        lc.connected_devices_info = []
+        lc.sdk_check_active = True
+        lc.sdk_check_expected_map = {}
+        lc.sdk_check_expected_order = []
+        lc.sdk_check_runtime_state = {}
+        lc.sdk_check_current_network = {}
+        lc.target_package_name = ""
+        lc._emit_sdk_check_results = lambda: emitted.append(1)
+        lc.sdk_crashlytics_versions_by_package.clear()
+        lc.installation_id_state.clear()
+        lc.installation_id_state[dev] = {"package_id": "com.sec.android.app.launcher"}
+
+        lc._process_sdk_check_line(line("18.2.13", "com.samsung.android.game.gamehome"), dev)
+        lc._process_sdk_check_line(line("21.1.0", "com.urbanvpn.android"), dev)
+        _assert_equal(shown(), "", "Samsung Game Launcher / other apps must not fill Firebase Crashlytics")
+        lc._process_sdk_check_line(line("20.1.1", game), dev)
+        _assert_equal(shown(), "20.1.1", "a known game's Crashlytics version must show")
+        lc._process_sdk_check_line(line("18.2.13", "com.samsung.android.game.gamehome"), dev)
+        _assert_equal(shown(), "20.1.1", "a later Game Launcher line must not replace the game's version")
+
+        # A game not in the project list: shown once it is the app in the foreground.
+        lc.sdk_check_runtime_state = {}
+        lc.sdk_crashlytics_versions_by_package.clear()
+        lc._process_sdk_check_line(line("20.0.4", "com.example.newgame"), dev)
+        _assert_equal(shown(), "", "an unknown app in the background must not fill the row")
+        lc._update_installation_id_runtime(dev, package_id="com.example.newgame")
+        _assert_equal(shown(), "20.0.4", "the foreground game's version must show when it comes to the front")
+
+        # Package Log target wins.
+        lc.target_package_name = "com.example.other"
+        lc._process_sdk_check_line(line("19.0.0", "com.example.other"), dev)
+        _assert_equal(shown(), "19.0.0", "the Package Log game must win")
+
+        # Lines without "for <package>" keep the old behaviour.
+        lc.target_package_name = ""
+        lc.sdk_check_runtime_state = {}
+        lc._process_sdk_check_line("I FirebaseCrashlytics: Initializing Firebase Crashlytics 20.0.5", dev)
+        _assert_equal(shown(), "20.0.5", "a line without a package must still be read")
+    finally:
+        (lc.active_platform, lc.connected_devices_info, lc.sdk_check_active, lc.sdk_check_expected_map,
+         lc.sdk_check_expected_order, lc.sdk_check_runtime_state, lc.sdk_check_current_network,
+         lc.target_package_name) = saved[:8]
+        lc.installation_id_state.clear()
+        lc.installation_id_state.update(saved[8])
+        lc._emit_sdk_check_results = saved[9]
+        lc.sdk_crashlytics_versions_by_package.clear()
+
+
 def test_cloudx_sdk_adapter_metadata() -> None:
     original_platform = lc.active_platform
     original_devices = lc.connected_devices_info
@@ -621,7 +687,8 @@ def test_max_sdk_logs() -> None:
         lc.sdk_check_runtime_state = {}
         lc.sdk_check_current_network = {}
 
-        c193_lines = lc._load_sdk_check_presets()["C-193-Android"]["lines"]
+        presets = lc._load_sdk_check_presets()
+        c193_lines = presets[_current_android_sdk_preset_key(presets)]["lines"]
         max_expected = {}
         for line in c193_lines:
             if " - MAX" not in line:
@@ -3700,12 +3767,21 @@ def test_sdk_base_name_matching() -> None:
         lc.sdk_check_expected_order = original_expected_order
 
 
+def _current_android_sdk_preset_key(presets) -> str:
+    """The user renames the live Android SDK preset (C-193 -> C-194); accept either name."""
+    for key in ("C-194-Android", "C-193-Android"):
+        if key in presets:
+            return key
+    return ""
+
+
 def test_sdk_check_preset_contract() -> None:
     presets = lc._load_sdk_check_presets()
-    _assert("C-193-Android" in presets, "C-193 Android SDK preset is missing")
+    c193_key = _current_android_sdk_preset_key(presets)
+    _assert(c193_key, "C-193/C-194 Android SDK preset is missing")
     _assert("C-180-Android" in presets, "C-180 Android SDK preset is missing")
     _assert("C-180-iOS" in presets, "C-180 iOS SDK preset is missing")
-    c193_android = presets["C-193-Android"]
+    c193_android = presets[c193_key]
     c193_android_lines = c193_android.get("lines") or []
     _assert_equal(c193_android.get("platform"), "android", "C-193 Android preset platform changed")
     _assert_equal(len(c193_android_lines), 54, "C-193 Android preset line count changed")
@@ -4081,6 +4157,33 @@ def test_default_ad_event_contract() -> None:
         lc.socketio.emit = original_emit
 
 
+def test_default_ad_event_leader_is_banner() -> None:
+    """Default Ad Events: ad_format "leader" (and "Banner") both count as Banner."""
+    for value in ("banner", "Banner", "leader", "Leader", "LEADER"):
+        _assert_equal(lc._normalize_default_ad_event_format(value), "banner", f"{value!r} must count as Banner")
+    _assert_equal(lc._normalize_default_ad_event_format("mrec"), "mrec", "MREC must stay MREC")
+    _assert_equal(lc._normalize_default_ad_event_format("leaderboard"), "", "only the names banner and leader are Banner")
+    original = (lc.default_ad_event_config, set(lc.default_ad_event_hits), lc.is_paused, lc.socketio.emit)
+    try:
+        config = lc._new_default_ad_event_config()
+        config["banner"]["max"] = ["ad_impression"]
+        lc.default_ad_event_config = config
+        lc.default_ad_event_hits.clear()
+        lc.is_paused = False
+        lc.socketio.emit = lambda *a, **k: None
+        lc._record_default_ad_event_hit("ad_impression", {"ad_platform": "max", "ad_format": "leader"}, "dev-leader")
+        lc._record_default_ad_event_hit("ad_impression", {"ad_platform": "max", "ad_format": "banner"}, "dev-banner")
+        _assert_equal(sorted(lc.default_ad_event_hits), [("dev-banner", "max", "banner", "ad_impression"),
+                                                         ("dev-leader", "max", "banner", "ad_impression")],
+                      "a leader ad event must tick the Banner row like banner")
+    finally:
+        lc.default_ad_event_config = original[0]
+        lc.default_ad_event_hits.clear()
+        lc.default_ad_event_hits.update(original[1])
+        lc.is_paused = original[2]
+        lc.socketio.emit = original[3]
+
+
 def test_ios_default_ad_event_tracking_record() -> None:
     original_config = lc.default_ad_event_config
     original_simple_config = lc.default_ad_event_simple_config
@@ -4301,6 +4404,8 @@ def test_preset_revert_protection_contract() -> None:
         "services_checker/podfile_check_presets.json",
         "services_checker/podfile_lib_mapping.json",
         "services_checker/manifest_check_presets.json",
+        "services_checker/dependencies_check_presets.json",
+        "services_checker/dependencies_lib_mapping.json",
     )
     snapshot_index = script.index("snapshot_protected_presets")
     reset_index = script.index('git reset --hard "$commit"')
@@ -5656,6 +5761,7 @@ def test_services_checker_gradle_mapping_contract() -> None:
         "gradle_check_presets.json",
         "podfile_check_presets.json",
         "manifest_check_presets.json",
+        "dependencies_check_presets.json",
     ):
         _assert(preset_file in service_source, f"Services Checker preset file is missing: {preset_file}")
     for remote_contract in (
@@ -5771,6 +5877,8 @@ def test_services_checker_live_preset_refresh_after_restart() -> None:
             return FakeResponse({"Harness Library": f"com.example:harness-{revision['value']}"})
         if filename == "podfile_lib_mapping.json":
             return FakeResponse({"Harness Pod": f"PodHarness{revision['value']}"})
+        if filename == "dependencies_lib_mapping.json":
+            return FakeResponse({"Harness Dependency": {"native": f"com.example:dep-{revision['value']}"}})
         payload = {
             "C-191-Android": {
                 "platform": "ios" if filename == "podfile_check_presets.json" else "android",
@@ -5843,6 +5951,8 @@ def test_services_checker_live_preset_refresh_after_restart() -> None:
                     "podfile_check_presets.json",
                     "podfile_lib_mapping.json",
                     "manifest_check_presets.json",
+                    "dependencies_check_presets.json",
+                    "dependencies_lib_mapping.json",
                 },
                 "restart did not refresh all Services Checker preset files",
             )
@@ -5878,6 +5988,8 @@ def test_services_checker_git_value_reload_from_real_commit() -> None:
         "podfile_check_presets.json",
         "podfile_lib_mapping.json",
         "manifest_check_presets.json",
+        "dependencies_check_presets.json",
+        "dependencies_lib_mapping.json",
     )
     original_cache_dir = os.environ.get("EVENTINSPECTOR_PRESET_CACHE_DIR")
     module_name = "eventinspector_services_checker_real_git_reload"
@@ -5911,6 +6023,8 @@ def test_services_checker_git_value_reload_from_real_commit() -> None:
                         payload = {"Harness Library": f"com.example:harness-{revision}"}
                     elif filename == "podfile_lib_mapping.json":
                         payload = {"Harness Pod": f"PodHarness{revision}"}
+                    elif filename == "dependencies_lib_mapping.json":
+                        payload = {"Harness Dependency": {"native": f"com.example:dep-{revision}"}}
                     else:
                         payload = {
                             "C-191-Android": {
@@ -6134,6 +6248,8 @@ def test_canonical_manifest_build_contract() -> None:
         "services_checker/podfile_check_presets.json",
         "services_checker/podfile_lib_mapping.json",
         "services_checker/manifest_check_presets.json",
+        "services_checker/dependencies_check_presets.json",
+        "services_checker/dependencies_lib_mapping.json",
     }
     manifest_paths = {str(item.get("path") or "").strip() for item in manifest.get("files") or []}
     _assert(not (manifest_paths & protected_preset_paths), "release manifest must not ship preset data")
@@ -6191,6 +6307,8 @@ def test_update_flow_canonical_v25() -> None:
                 "services_checker/podfile_check_presets.json",
                 "services_checker/podfile_lib_mapping.json",
                 "services_checker/manifest_check_presets.json",
+                "services_checker/dependencies_check_presets.json",
+                "services_checker/dependencies_lib_mapping.json",
             ):
                 _assert(
                     not os.path.exists(os.path.join(prepared["update_dir"], *preset_path.split("/"))),
@@ -6699,6 +6817,316 @@ def test_gradle_comparison_hides_unlisted_preset_rows() -> None:
     )
 
 
+def test_dependencies_check_report_and_presets() -> None:
+    """Dependencies check: resolved versions from `gradle dependencies`, Adapter/Native columns, Removed rows."""
+    service_path = ROOT / "services_checker" / "app.py"
+    spec = importlib.util.spec_from_file_location("eventinspector_services_dependencies", service_path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["eventinspector_services_dependencies"] = module
+    try:
+        spec.loader.exec_module(module)
+        report_text = "\n".join([
+            "===== :unityLibrary dependencies =====",
+            "releaseRuntimeClasspath - Resolved configuration for runtime for variant: release",
+            "+--- com.example:only-in-library:1.0.0",
+            "",
+            "===== :launcher dependencies =====",
+            "debugRuntimeClasspath - Resolved configuration for runtime for variant: debug",
+            "+--- com.example:debug-only:9.9.9",
+            "",
+            "releaseRuntimeClasspath - Resolved configuration for runtime for variant: release",
+            "+--- project :unityLibrary",
+            "|    +--- com.unity3d.ads-mediation:vungle-adapter:5.19.0",
+            "|    |    \\--- com.vungle:vungle-ads:7.8.0 -> 7.8.1",
+            "|    +--- com.google.firebase:firebase-installations:17.0.1 -> 20.0.0 (*)",
+            "|    +--- net.kidoz.sdk:kidoz-android-native:[11.0.0,12.0.0) -> 11.0.0",
+            "|    +--- com.android.billingclient:billing:{strictly 9.1.0} -> 9.1.0 (c)",
+            "|    +--- com.android.billingclient:billing:9.0.0 -> 9.1.0 (*)",
+            "|    +--- com.android.support:support-v4:25.3.1 -> androidx.legacy:legacy-support-v4:1.0.0 (*)",
+            "|    \\--- com.yandex.android:mobileads:8.6.0 (c)",
+            "+--- :AdvertyUnityPlugin",
+            "",
+        ])
+        report = module.parse_gradle_dependencies_report(report_text)
+        found = report["found"]
+        _assert_equal(report["project"], ":launcher", "Dependencies check must read the app module")
+        _assert("com.example:debug-only" not in found and "com.example:only-in-library" not in found,
+                "Dependencies check must read only the launcher release runtime classpath")
+        _assert_equal(found.get("com.vungle:vungle-ads"), ["7.8.1"], "resolved version must win over the declared one")
+        _assert_equal(found.get("com.google.firebase:firebase-installations"), ["20.0.0"], "(*) rows keep the resolved version")
+        _assert_equal(found.get("net.kidoz.sdk:kidoz-android-native"), ["11.0.0"], "version ranges use the resolved version")
+        _assert_equal(found.get("com.android.billingclient:billing"), ["9.1.0"], "billing must resolve to 9.1.0")
+        _assert_equal(found.get("androidx.legacy:legacy-support-v4"), ["1.0.0"], "support library relocation must map to androidx")
+        _assert("com.yandex.android:mobileads" not in found, "constraint (c) rows must not count as present libraries")
+        _assert(":AdvertyUnityPlugin" in report["modules"] and ":unityLibrary" in report["modules"], "local modules must be listed")
+
+        mapping = module._normalize_dependencies_lib_mapping({
+            "Liftoff Monetization (vungle)": {"adapter": "com.unity3d.ads-mediation:vungle-adapter", "native": "com.vungle:vungle-ads"},
+            "Yandex": {"native": "com.yandex.android:mobileads"},
+            "myTarget (VK Ads)": {"adapter": "com.unity3d.ads-mediation:mytarget-adapter"},
+            "Google Billing": "com.android.billingclient:billing",
+            "Firebase Installations": {"native": "com.google.firebase:firebase-installations", "unity": "com.example:installations-unity"},
+        })
+        expected = "\n".join([
+            "ID\tAds Network\tAdapter\tNative\tUnity_plugin",
+            "11\tLiftoff Monetization (vungle)\t5.19.0\t7.8.2",
+            "24\tYandex\t\tRemoved",
+            "16\tmyTarget (VK Ads)\tRemoved\tRemoved",
+            "91\tGoogle Billing\t9.1.0\t",
+            "73\tFirebase Installations\t\t20.0.0\t1.0.0",
+        ])
+        results = module.compare_dependencies_report(report, expected, mapping)
+        by_id = {row["id"]: row for row in results}
+        _assert_equal([row["id"] for row in results], ["11", "24", "16", "91", "73"], "results must keep the sheet IDs in input order")
+        columns = {(row["id"], check["column"]): check["status"] for row in results for check in row["checks"]}
+        _assert_equal(columns.get(("11", "Adapter")), "PASSED", "matching adapter must pass")
+        _assert_equal(columns.get(("11", "Native")), "FAILED", "different native version must fail")
+        _assert_equal(by_id["11"]["status"], "FAILED", "a row with one failed column must be FAILED")
+        _assert_equal(by_id["24"]["status"], "PASSED", "Removed passes when only a constraint mentions the library")
+        _assert_equal(columns.get(("16", "Adapter")), "PASSED", "Removed passes when the library is absent")
+        _assert_equal(by_id["16"]["status"], "NO MAPPING", "a column without a mapped library marks the row NO MAPPING")
+        _assert_equal(by_id["91"]["status"], "PASSED", "a plain mapping string applies to the column")
+        _assert_equal(columns.get(("73", "Unity_plugin")), "FAILED", "the Unity_plugin column must be checked too")
+
+        apk_mapping = module._normalize_dependencies_lib_mapping({
+            "AppMetrica Unity": {"unity": "apk:Appmetrica Unity version"},
+            "Target SDK Version": {"adapter": "manifest:Target SDK Version"},
+            "com.google.play.assetdelivery": {"unity": "apk:Google Play Asset Delivery (Unity)"},
+            "Facebook SDK": {"unity": "module:facebook-android-wrapper"},
+        })
+        apk = {
+            "values": {"Appmetrica Unity version": "unity-6.10.0", "Google Play Asset Delivery (Unity)": "1.9.5#2"},
+            "attributes": {"Target SDK Version": "35"},
+            "permissions": ["android.permission.INTERNET", "com.example.game.permission.C2D_MESSAGE", "android.permission.CAMERA"],
+            "package": "com.example.game",
+        }
+        apk_expected = "\n".join([
+            "85\tcom.google.play.assetdelivery\t\t\t1.9.5",
+            "88\tFacebook SDK\t\t\t19.0.1",
+            "89\tAppMetrica Unity\t\t\t6.10.0",
+            "97\tTarget SDK Version\t36",
+            "106\tandroid.permission.INTERNET,",
+            "107\tandroid.permission.VIBRATE,",
+            "118\t{{PACKAGE_NAME}}.permission.C2D_MESSAGE",
+        ])
+        modules_report = {"found": {}, "modules": [":facebook-android-wrapper-19.0.1", ":unityLibrary"]}
+        apk_rows = {row["id"]: row["status"] for row in module.compare_dependencies_report(modules_report, apk_expected, apk_mapping, apk)}
+        _assert_equal(apk_rows.get("85"), "PASSED", "APK Meta-INF '1.9.5#2' must match 1.9.5")
+        _assert_equal(apk_rows.get("88"), "PASSED", "a local module version (facebook-android-wrapper-19.0.1) must be read")
+        _assert_equal(apk_rows.get("89"), "PASSED", "AppMetrica 'unity-6.10.0' must match 6.10.0")
+        _assert_equal(apk_rows.get("97"), "FAILED", "a different manifest value must fail")
+        _assert_equal(apk_rows.get("106"), "PASSED", "a permission in the APK must pass")
+        _assert_equal(apk_rows.get("107"), "FAILED", "a permission missing from the APK must fail")
+        _assert_equal(apk_rows.get("118"), "PASSED", "{{PACKAGE_NAME}} must resolve to the APK package")
+        _assert_equal(module.dependencies_extra_permissions(apk_expected, apk), ["android.permission.CAMERA"],
+                      "APK permissions without a sheet row must be listed")
+        no_apk_rows = {row["id"] for row in module.compare_dependencies_report(modules_report, apk_expected, apk_mapping, None)}
+        _assert_equal(no_apk_rows, {"88"}, "without an APK, APK-only rows must be skipped (left empty in the copied status)")
+
+        # "SDK Check" rows (sheet column Auto): Init status from the game log.
+        init_expected = "\n".join([
+            "ID\tAds Network\tAdapter\tNative\tUnity_plugin\tAuto",
+            "11\tLiftoff Monetization (vungle)\t5.19.0\t7.8.1\t\tSDK Check",
+            "58\tAdverty\t5.3.1\t\t\tSDK Check",
+            "59\tGadsme\t1.13.0\t\t\tSDK Check",
+            "26\tAscendx\t1.1.0\t1.24.0\t\tGradle",
+        ])
+        _assert_equal(
+            module.dependencies_init_sdk_text(init_expected),
+            "Ads Network\tAdapter\tNative\nLiftoff Monetization (vungle)\t5.19.0\t7.8.1\nAdverty\t5.3.1\t\nGadsme\t1.13.0\t",
+            "only the SDK Check rows go to the SDK Check engine",
+        )
+        init_mapping = module._normalize_dependencies_lib_mapping({
+            "Liftoff Monetization (vungle)": {"adapter": "com.unity3d.ads-mediation:vungle-adapter", "native": "com.vungle:vungle-ads"},
+            "Ascendx": {"adapter": "com.example:ascendx-adapter", "native": "com.example:ascendx"},
+        })
+        init_report = {"found": {
+            "com.unity3d.ads-mediation:vungle-adapter": ["5.19.0"], "com.vungle:vungle-ads": ["7.8.1"],
+            "com.example:ascendx-adapter": ["1.1.0"], "com.example:ascendx": ["1.24.0"],
+        }, "modules": []}
+        init = {"networks": {
+            "liftoffmonetizationvungle": {
+                "adapter": {"expected": "5.19.0", "actual": "5.19.0", "status": "PASSED"},
+                "native": {"expected": "7.8.1", "actual": "7.8.0", "status": "FAILED"},
+            },
+            "adverty": {"adapter": {"expected": "5.3.1", "actual": "5.3.1", "status": "PASSED"}},
+        }}
+        init_rows = {row["id"]: row for row in module.compare_dependencies_report(init_report, init_expected, init_mapping, None, init)}
+        _assert_equal(init_rows["11"]["file_status"], "PASSED", "the file check of an SDK Check row still runs")
+        _assert_equal(init_rows["11"]["init"]["status"], "FAILED", "a different version in the game log fails the init")
+        _assert_equal(init_rows["11"]["status"], "FAILED", "init FAILED must turn the sheet status FAILED")
+        _assert_equal(init_rows["58"]["status"], "PASSED", "a row checked only by the log takes the init status")
+        _assert_equal(init_rows["59"]["init"]["status"], "CHECKING", "an SDK not printed yet stays CHECKING, still listed")
+        _assert_equal(init_rows["59"]["status"], "CHECKING", "a log-only row waiting for the log is CHECKING")
+        _assert(init_rows["26"]["init"] is None and init_rows["26"]["status"] == "PASSED",
+                "rows not marked SDK Check have no Init status")
+        _assert_equal(module.combine_dependency_status("PASSED", {"status": "CHECKING"}), "PASSED",
+                      "init still CHECKING keeps the file status")
+        no_init = {row["id"] for row in module.compare_dependencies_report(init_report, init_expected, init_mapping, None, None)}
+        _assert_equal(no_init, {"11", "26"}, "without the game log, log-only rows are not listed")
+
+        # The SDK Check engine driven by the Dependencies tab (main app).
+        client = lc.app.test_client()
+        with lc.lock:
+            saved = (lc.sdk_check_active, dict(lc.dependencies_log_state), lc.connected_devices_info)
+            lc.connected_devices_info = [{"id": "R5HARNESS", "name": "SS Harness", "platform": "android"}]
+        try:
+            started = client.post("/api/dependencies-log/start", json={
+                "sdk_text": "Ads Network\tAdapter\tNative\nAdverty\t5.3.1\t\nGadsme\t1.13.0\t",
+            }).get_json()
+            _assert(started["active"], "start must run the SDK Check engine")
+            networks = started["devices"]["R5HARNESS"]["networks"]
+            _assert_equal(networks["Adverty"]["adapter"]["status"], "CHECKING", "nothing printed yet must be CHECKING")
+            lc._process_sdk_check_line("I/Unity: AdvertySDK 5.3.1 initialized", "R5HARNESS")
+            lc._process_sdk_check_line("I/Unity: Gadsme sdk version: 1.12.0", "R5HARNESS")
+            status = client.get("/api/dependencies-log/status").get_json()["devices"]["R5HARNESS"]["networks"]
+            _assert_equal(status["Adverty"]["adapter"]["status"], "PASSED", "printed expected version must pass")
+            _assert_equal(status["Gadsme"]["adapter"]["status"], "FAILED", "printed different version must fail")
+            again = client.post("/api/dependencies-log/start", json={
+                "sdk_text": "Ads Network\tAdapter\tNative\nAdverty\t5.3.1\t\nGadsme\t1.13.0\t",
+            }).get_json()["devices"]["R5HARNESS"]["networks"]
+            _assert_equal(again["Adverty"]["adapter"]["status"], "PASSED", "a refresh with the same rows must keep results")
+            cleared = client.post("/api/dependencies-log/start", json={
+                "sdk_text": "Ads Network\tAdapter\tNative\nAdverty\t5.3.1\t\nGadsme\t1.13.0\t", "clear": True,
+            }).get_json()["devices"]["R5HARNESS"]["networks"]
+            _assert_equal(cleared["Adverty"]["adapter"]["status"], "CHECKING", "clear must restart the check")
+        finally:
+            lc.stop_sdk_check()
+            with lc.lock:
+                lc.sdk_check_active = saved[0]
+                lc.dependencies_log_state.clear()
+                lc.dependencies_log_state.update(saved[1])
+                lc.connected_devices_info = saved[2]
+
+        class FakeInitResponse:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"active": True, "connected": ["A", "B"], "devices": {
+                    "A": {"name": "A", "networks": {"Adverty": {"adapter": {"expected": "5.3.1", "actual": "", "status": "CHECKING"}}}},
+                    "B": {"name": "B", "networks": {"Adverty": {"adapter": {"expected": "5.3.1", "actual": "5.3.1", "status": "PASSED"}}}},
+                }}
+
+        original_requests_post = module.requests.post
+        module.requests.post = lambda url, json=None, timeout=0: FakeInitResponse()
+        try:
+            fetched = module.fetch_dependencies_init("x", "http://127.0.0.1:1")
+        finally:
+            module.requests.post = original_requests_post
+        _assert_equal(fetched["networks"]["adverty"]["adapter"]["status"], "PASSED",
+                      "with several devices a result beats CHECKING")
+        _assert(module.fetch_dependencies_init("x", "")["error"] or os.environ.get("EVENTINSPECTOR_MAIN_URL"),
+                "without the main app URL the init check must report an error, not crash")
+        service_source = service_path.read_text(encoding="utf-8")
+        _assert("function dependencyComment(row)" in service_source and "'\\\\t' + dependencyComment(row)" in service_source,
+                "Copy must give Status and Comment as two columns")
+        # A Gradle row whose adapter the game log also reports (MAX health events).
+        max_mapping = module._normalize_dependencies_lib_mapping({
+            "Mobilefuse - MAX": {"adapter": "com.applovin.mediation:mobilefuse-adapter",
+                                 "native": "com.mobilefuse.sdk:mobilefuse-sdk-core", "init": ["adapter"]},
+        })
+        max_expected = "43\tMobilefuse - MAX\t1.13.1.0\t1.13.1\t\tGradle"
+        _assert_equal(module.dependencies_init_sdk_text(max_expected, max_mapping),
+                      "Ads Network\tAdapter\tNative\nMobilefuse - MAX\t1.13.1.0\t",
+                      "a mapping init column sends only that column to the game log check")
+        max_init = {"networks": {"mobilefusemax": {"adapter": {"expected": "1.13.1.0", "actual": "1.13.1.0", "status": "PASSED"}}}}
+        max_row = module.compare_dependencies_report(
+            {"found": {"com.applovin.mediation:mobilefuse-adapter": ["1.13.1.0"], "com.mobilefuse.sdk:mobilefuse-sdk-core": ["1.13.1"]}, "modules": []},
+            max_expected, max_mapping, None, max_init)[0]
+        _assert_equal((max_row["file_status"], max_row["init"]["status"], max_row["status"]), ("PASSED", "PASSED", "PASSED"),
+                      "Mobilefuse - MAX gets an Init status from the MAX log")
+        with lc.lock:
+            saved_devices = lc.connected_devices_info
+            lc.connected_devices_info = [{"id": "R5MAX", "name": "SS MAX", "platform": "android"}]
+        try:
+            lc.sdk_check({"text": "Ads Network\tAdapter\tNative\nMobilefuse - MAX\t1.13.1.0\t"})
+            lc._process_sdk_check_line(
+                "17:54:55.026 AppLovinSdk [HealthEventsReporter] Reporting signal_collection_success with extra "
+                "parameters collection [{duration_ms=27, ad_format=REWARDED, ad_unit_id=4a41b8f68b748e7d, "
+                "adapter_version=1.13.1.0, network_name=MOBILEFUSE_BIDDING, "
+                "adapter_class=com.applovin.mediation.adapters.MobileFuseMediationAdapter}]",
+                "R5MAX",
+            )
+            with lc.lock:
+                max_live = lc._dependencies_init_results()["R5MAX"]["networks"]
+            _assert_equal(max_live["Mobilefuse - MAX"]["adapter"]["status"], "PASSED",
+                          "MOBILEFUSE_BIDDING health event must give the Mobilefuse - MAX adapter version")
+        finally:
+            lc.stop_sdk_check()
+            with lc.lock:
+                lc.connected_devices_info = saved_devices
+
+        order_expected = "\n".join([
+            "59\tAdverty\t5.3.0\t\t\tSDK Check",
+            "60\tGadsme\t1.13.0\t\t\tSDK Check",
+            "60\tAudioMob\t10.2.3\t\t\tSDK Check",
+            "76\tFirebase Performance Monitoring Plugin\t2.0.2\t\t\tGitlab",
+            "53\tYandex - MAX\tSkip\t\t\tGradle",
+        ])
+        order_rows = module.compare_dependencies_report(None, order_expected, {}, None, {"networks": {}})
+        _assert_equal([(row["id"], row["name"], row["status"]) for row in order_rows],
+                      [("59", "Adverty", "CHECKING"), ("60", "Gadsme", "CHECKING"), ("60", "AudioMob", "CHECKING"),
+                       ("53", "Yandex - MAX", "NOT TEST")],
+                      "repeated IDs are kept apart; Gitlab rows are not checked; an all-Skip row is NOT TEST")
+        renamed = module._normalize_dependencies_lib_mapping(
+            {"Voodoo - MAX": {"adapter": "com.applovin.mediation:helix-adapter|io.adn:adn-applovin-adapter"}})
+        for found_artifact in ("io.adn:adn-applovin-adapter", "com.applovin.mediation:helix-adapter"):
+            renamed_row = module.compare_dependencies_report(
+                {"found": {found_artifact: ["4.29.3.1"]}, "modules": []},
+                "52\tVoodoo - MAX\t4.29.3.1\t\t\tGradle", renamed, None, None)[0]
+            _assert_equal(renamed_row["status"], "PASSED", f"Voodoo - MAX must be found as {found_artifact}")
+        skip_init = "50\tYandex - MAX\tSkip\t\t\tSDK Check"
+        _assert_equal(module.dependencies_init_sdk_text(skip_init), "", "Skip must not be sent to the game log check")
+        skip_row = module.compare_dependencies_report(None, skip_init, {}, None, {"networks": {}})
+        _assert_equal([(row["status"], row["init"]) for row in skip_row], [("NOT TEST", None)],
+                      "an SDK Check row with Skip is NOT TEST, never CHECKING / empty")
+        _assert_equal(skip_row[0]["values"]["Adapter"], "Skip", "the table must show the sheet value Skip")
+        not_yet = "\n".join(["59\tAdverty\tChưa có\t\t\tSDK Check", "61\tOdeeo\tchưa  có\t\t\tGradle"])
+        _assert_equal(module.dependencies_init_sdk_text(not_yet), "", "Chưa có must not be sent to the game log check")
+        not_yet_rows = module.compare_dependencies_report(
+            {"found": {}, "modules": []}, not_yet, {"Odeeo": {"adapter": "io.odeeo:odeeo-sdk"}}, None, {"networks": {}})
+        _assert_equal([(row["id"], row["status"], row["skipped"]) for row in not_yet_rows],
+                      [("59", "NOT TEST", "Chưa có"), ("61", "NOT TEST", "chưa  có")],
+                      "Chưa có (game without the SDK yet) is NOT TEST with that text as comment")
+        live_client = module.app.test_client()
+        original_fetch = module.fetch_dependencies_init
+        module.fetch_dependencies_init = lambda *args, **kwargs: {"networks": {}, "devices": [], "connected": [],
+                                                                  "active": True, "paused": False, "error": ""}
+        try:
+            live = live_client.post("/dependencies_log/results", data={
+                "expected_versions": skip_init + "\n59\tAdverty\t5.3.0\t\t\tSDK Check"}).get_json()
+        finally:
+            module.fetch_dependencies_init = original_fetch
+        _assert_equal([row["name"] for row in live["rows"]], ["Adverty"],
+                      "the live refresh must not bring a Skip row back to CHECKING")
+        _assert("row.init_finished || row.skipped" in service_source, "the page must not refresh skipped rows")
+        _assert("const order = data.expected_rows || rows;" in service_source,
+                "Copy must follow the preset (sheet) row order")
+        _assert("title=\"Not an SDK Check row: no init check\">N/A</td>" in service_source,
+                "rows not checked by the game log must show N/A in Init status")
+    finally:
+        sys.modules.pop("eventinspector_services_dependencies", None)
+
+    presets = json.loads((ROOT / "services_checker" / "dependencies_check_presets.json").read_text(encoding="utf-8"))
+    mapping = module._normalize_dependencies_lib_mapping(
+        json.loads((ROOT / "services_checker" / "dependencies_lib_mapping.json").read_text(encoding="utf-8"))
+    )
+    for preset_name, preset in presets.items():
+        _assert_equal(preset.get("platform"), "android", f"{preset_name} Dependencies preset must be Android")
+        seen_rows = set()
+        for row_id, name, values, auto in module._dependency_expected_rows("\n".join(preset.get("lines") or [])):
+            # The sheet may skip or repeat IDs (C-193 has two rows "60"): rows are
+            # identified by ID + name and copied in sheet order.
+            _assert(row_id.isdigit() and (row_id, name) not in seen_rows, f"{preset_name}: {name} needs a sheet ID")
+            seen_rows.add((row_id, name))
+            if auto.strip().casefold() in module.NOT_CHECKED_AUTO:
+                continue
+            for (column, _label), value in zip(module.DEPENDENCY_COLUMNS, values):
+                if value and value.casefold() != "skip" and not module._is_init_row(auto):
+                    _assert(column in mapping.get(name, {}), f"{preset_name}: no {column} library mapped for {name}")
+
+
 TESTS: List[Callable[[], None]] = [
     test_manifest_contract,
     test_manifest_payload_integrity,
@@ -6708,6 +7136,7 @@ TESTS: List[Callable[[], None]] = [
     test_installation_id_state_machine,
     test_installation_id_log_parsing,
     test_sdk_exact_contracts,
+    test_sdk_check_crashlytics_only_game_package,
     test_cloudx_sdk_adapter_metadata,
     test_max_sdk_logs,
     test_ios_max_sdk_search_only,
@@ -6780,6 +7209,7 @@ TESTS: List[Callable[[], None]] = [
     test_sdk_check_preset_contract,
     test_rendered_sdk_preset_javascript_contract,
     test_default_ad_event_contract,
+    test_default_ad_event_leader_is_banner,
     test_ios_default_ad_event_tracking_record,
     test_exact_duplicate_record_dedup_across_ios_tabs,
     test_installation_id_copy_contract,
@@ -6821,6 +7251,7 @@ TESTS: List[Callable[[], None]] = [
     test_services_checker_resource_contract_is_platform_neutral,
     test_native_download_contract,
     test_gradle_comparison_hides_unlisted_preset_rows,
+    test_dependencies_check_report_and_presets,
 ]
 
 
