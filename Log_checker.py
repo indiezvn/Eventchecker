@@ -5,8 +5,8 @@
 # that number is MAJOR*100000 + MINOR*1000 + BUILD and must never go down.
 # The marker must stay the only vX.Y.Z(N) text in this file.
 APP_VERSION = "2.6.0"
-APP_BUILD = 4
-APP_UPDATE_MARKER = "v2.6.0(206004)"
+APP_BUILD = 5
+APP_UPDATE_MARKER = "v2.6.0(206005)"
 
 import json
 import re
@@ -1519,16 +1519,6 @@ active_ios_log_commands = {}
 ios_device_missing_polls = {}
 connected_devices_info = []
 installation_id_state = {}
-# SDK Check, Android: "Initializing Firebase Crashlytics <version> for <package>"
-# seen per device and app.  Other apps log it too (Samsung Game Launcher with
-# 18.2.13 whenever a game opens, VPNs, keyboards...), so only the game's own
-# line may fill the Firebase Crashlytics row.
-sdk_crashlytics_versions_by_package = {}
-SDK_CRASHLYTICS_IGNORED_PACKAGES = {
-    "com.samsung.android.game.gamehome",
-    "com.samsung.android.game.gametools",
-    "com.samsung.android.game.gos",
-}
 is_paused = False
 # Several tab refresh/emit paths legitimately call a helper that takes the
 # same runtime lock (for example profile refresh -> default-ad-event payload).
@@ -2397,8 +2387,6 @@ def _update_installation_id_runtime(device_id, package_id="", installation_id=""
             installation_id_state[device_id] = state
     if changed or force_emit:
         _emit_installation_id_state(device_id)
-    if package_changed:
-        _safe_runtime_call("SDK Check Crashlytics", _refresh_sdk_crashlytics_for_device, device_id)
 
 
 def process_installation_id_log(line, device_id):
@@ -3378,37 +3366,6 @@ def _extract_json_field_version(line, field_name):
     return match.group(1).strip() if match else ""
 
 
-def _sdk_crashlytics_game_version(device_id):
-    """Crashlytics version of the game: the Package Log target, else the app in
-    the foreground, else a known game.  Other apps' versions are never shown."""
-    seen = sdk_crashlytics_versions_by_package.get(device_id) or {}
-    candidates = [target_package_name, (installation_id_state.get(device_id) or {}).get("package_id", "")]
-    for package in candidates:
-        package = (package or "").strip()
-        if package and package not in SDK_CRASHLYTICS_IGNORED_PACKAGES and package in seen:
-            return seen[package]
-    known_games = [package for package in seen if package in ANDROID_PACKAGE_GAME_CODES]
-    if known_games:
-        return seen[known_games[-1]]
-    return ""
-
-
-def _refresh_sdk_crashlytics_for_device(device_id):
-    """Foreground app changed: show the Crashlytics version logged by that game."""
-    with lock:
-        if not sdk_check_active or not sdk_crashlytics_versions_by_package.get(device_id):
-            return False
-        version = _sdk_crashlytics_game_version(device_id)
-        if not version:
-            return False
-        block = _sdk_check_block_for_device(device_id, "Firebase Crashlytics")
-        if block.get("sdk_version") == version:
-            return False
-        block["sdk_version"] = version
-    _emit_sdk_check_results()
-    return True
-
-
 def _process_sdk_external_line(line, device_id):
     normalized_line = _normalize_sdk_search_text(line)
     compact_line = _normalize_sdk_search_compact(line)
@@ -3548,23 +3505,12 @@ def _process_sdk_external_line(line, device_id):
             update_block("Firebase Crashlytics", sdk_version=firebase_crashlytics_version)
     else:
         firebase_crashlytics_match = re.search(
-            r'Initializing Firebase Crashlytics\s+([0-9]+(?:\.[0-9]+)+)(?:\s+for\s+([A-Za-z0-9_.]+))?',
+            r'Initializing Firebase Crashlytics\s+([0-9]+(?:\.[0-9]+)+)',
             line,
             re.IGNORECASE,
         )
         if firebase_crashlytics_match and "initializing firebase crashlytics" in normalized_line:
-            crashlytics_package = (firebase_crashlytics_match.group(2) or "").strip()
-            if not crashlytics_package:
-                update_block("Firebase Crashlytics", sdk_version=firebase_crashlytics_match.group(1))
-            else:
-                # logcat holds every app on the phone: keep the version per
-                # app and show the game's own (see _sdk_crashlytics_game_version).
-                sdk_crashlytics_versions_by_package.setdefault(device_id, {})[crashlytics_package] = (
-                    firebase_crashlytics_match.group(1)
-                )
-                game_version = _sdk_crashlytics_game_version(device_id)
-                if game_version:
-                    update_block("Firebase Crashlytics", sdk_version=game_version)
+            update_block("Firebase Crashlytics", sdk_version=firebase_crashlytics_match.group(1))
     if platform == "ios":
         firebase_performance_version = _extract_first_sdk_version(line, [
             r'([0-9]+(?:\.[0-9]+)+)\s*-\s*\[FirebasePerformance\]',
@@ -4195,9 +4141,6 @@ def _normalize_default_ad_event_format(value):
         "rewarded": "rewarded",
         "rewardedvideo": "rewarded",
         "banner": "banner",
-        # Some games report their banner placement as "leader" (leaderboard
-        # size); it counts as Banner too.
-        "leader": "banner",
         "mrec": "mrec",
         "mediumrectangle": "mrec",
     }
@@ -4894,7 +4837,7 @@ HTML_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:,"> <!-- Fix lỗi Favicon 404 -->
-    <title>Event Inspector v2.6.0 (4)</title>
+    <title>Event Inspector v2.6.0 (5)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
     <style>
@@ -5095,7 +5038,7 @@ HTML_TEMPLATE = """
                     <div>
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-xl font-bold text-gray-700">Event Inspector</h1>
-                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (4)</span>
+                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (5)</span>
                         </div>
                         <p class="text-sm text-gray-500">Integrates Load Ads & Event Validation.</p>
                     </div>
@@ -13061,81 +13004,6 @@ def index():
     )
 
 
-# --- Dependencies check: SDK init from the game log (Services Checker) ---
-# The Services Checker "Dependencies check" tab runs the SDK Check engine for
-# its "SDK Check" rows and reads the result per row: whether each SDK printed
-# the expected version when the game started (the files only prove it is
-# bundled). Same log parsing and version rules as the SDK Check tab.
-dependencies_log_state = {"sdk_text": ""}
-
-
-def _dependencies_init_results():
-    """Per device: {network: {"adapter"|"native": {expected, actual, status}}}.
-
-    A version not printed yet is CHECKING (not FAILED); "Removed" passes while
-    the SDK stays absent, as in the SDK Check tab. Call with ``lock`` held.
-    """
-    devices = {}
-    for dev in connected_devices_info:
-        device_id = dev.get("id")
-        if not device_id:
-            continue
-        state = sdk_check_runtime_state.get(device_id, {})
-        networks = {}
-        for key in sdk_check_expected_order:
-            expected = sdk_check_expected_map.get(key) or {}
-            block = state.get(key) or {}
-            name = str(expected.get("display_name") or block.get("display_name") or key).strip()
-            actual_adapter = block.get("adapter_version") or ("MISSING" if block.get("adapter_missing") else "")
-            actual_native = block.get("native_version") if expected.get("source") == "cloudx" else block.get("sdk_version")
-            columns = {}
-            for column, expected_value, actual in (
-                ("adapter", expected.get("adapter", ""), actual_adapter or ""),
-                ("native", expected.get("sdk", ""), actual_native or ""),
-            ):
-                if not expected_value:
-                    continue
-                if not actual and expected_value.strip().casefold() != "removed":
-                    status = "CHECKING"
-                else:
-                    status = _sdk_result_status(actual, expected_value)
-                shown = actual
-                if shown and shown.upper() not in {"NOT FOUND", "MISSING"}:
-                    shown = _extract_sdk_comparable_version(shown, expected_value)
-                columns[column] = {"expected": expected_value, "actual": shown or "", "status": status}
-            if columns:
-                networks[name] = columns
-        devices[str(device_id)] = {"name": str(dev.get("name") or device_id), "networks": networks}
-    return devices
-
-
-@app.post('/api/dependencies-log/start')
-def start_dependencies_log():
-    """Run the SDK Check engine on the given rows; clear=1 restarts it."""
-    payload = request.get_json(silent=True) or {}
-    sdk_text = str(payload.get("sdk_text") or "")
-    clear = str(payload.get("clear") or "").lower() in {"1", "true", "yes"}
-    with lock:
-        restart = clear or not sdk_check_active or dependencies_log_state.get("sdk_text") != sdk_text
-    if restart and sdk_text.strip():
-        sdk_check({"text": sdk_text})
-        with lock:
-            dependencies_log_state["sdk_text"] = sdk_text
-    return get_dependencies_log_status()
-
-
-@app.get('/api/dependencies-log/status')
-def get_dependencies_log_status():
-    with lock:
-        return jsonify({
-            "active": bool(sdk_check_active),
-            "paused": bool(is_paused),
-            "platform": active_platform,
-            "connected": [str(d.get("name") or d.get("id")) for d in connected_devices_info if d.get("id")],
-            "devices": _dependencies_init_results(),
-        })
-
-
 @app.get('/api/sdk-check-presets')
 def get_sdk_check_presets():
     refresh_requested = request.args.get("refresh", "").strip().lower() in {"1", "true", "yes"}
@@ -17083,8 +16951,6 @@ def _reset_runtime_for_platform_switch():
         sdk_check_search_list.clear()
         sdk_check_results.clear()
         sdk_check_input_list.clear()
-        sdk_crashlytics_versions_by_package.clear()
-        dependencies_log_state["sdk_text"] = ""
         sdk_check_expected_map.clear()
         sdk_check_runtime_state.clear()
         sdk_check_current_network = {}
@@ -17316,7 +17182,6 @@ def sdk_check(data):
         sdk_check_expected_order = []
         sdk_max_ios_pending_lines = {}
         sdk_max_ios_core_pending_lines = {}
-        sdk_crashlytics_versions_by_package.clear()
         lines = [line.rstrip('\r') for line in data.get('text', '').splitlines() if line.strip()]
         if lines:
             header_text = _normalize_sdk_network_name(lines[0])
@@ -17513,9 +17378,6 @@ def disconnect():
 
 # --- MAIN ---
 def run_server(host="0.0.0.0", port=5008):
-    # Lets the Services Checker (same machine) read this instance's SDK Check
-    # results; a local test on another port never reads the official app.
-    os.environ["EVENTINSPECTOR_MAIN_URL"] = f"http://127.0.0.1:{port}"
     _clear_default_ad_event_history()
     _normalize_remote_update_config()
     threading.Thread(target=_record_app_open_audit_once, daemon=True).start()

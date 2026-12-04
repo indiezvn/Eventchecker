@@ -540,414 +540,6 @@ def scan_gradle_for_versions(gradle_content, library_mapping):
 
     return found_versions
 
-
-# --- Dependencies check (output of `gradle dependencies`) ---
-# One tree line: "+--- group:artifact:1.0 -> 2.0 (*)" after the tree prefix.
-_DEPENDENCY_TREE_LINE = re.compile(r'^[\s|+\\`-]*?(?:\+---|\\---)\s+(.*)$')
-_DEPENDENCY_COORDINATE = re.compile(
-    r'^([A-Za-z0-9_.\-]+):([A-Za-z0-9_.\-]+)'
-    r'(?::(\{[^}]*\}|[^\s]+))?'
-    r'(?:\s+->\s+(\S+))?'
-    r'(?:\s+\((\*|c|n)\))?\s*$'
-)
-DEPENDENCIES_CONFIGURATION = "releaseRuntimeClasspath"
-
-
-def parse_gradle_dependencies_report(report_text):
-    """Read resolved library versions from a `gradle dependencies` report.
-
-    The release runtime classpath of the app module (`:launcher` for Unity
-    exports) is what ships in the APK, so it is preferred. Each library keeps
-    the version Gradle resolved (the right side of "->"). Constraint rows
-    "(c)" are skipped: they only pin a version and do not add a library.
-    Local modules such as ":AdvertyUnityPlugin" are listed separately.
-    """
-    lines = str(report_text or "").splitlines()
-    section = ""
-    start = None
-    start_section = ""
-    for index, line in enumerate(lines):
-        if line.startswith("===== "):
-            section = line
-        if line.startswith(DEPENDENCIES_CONFIGURATION + " - "):
-            # Keep the app module's classpath once seen; otherwise the first one.
-            if start is None or (section.startswith("===== :launcher") and not start_section.startswith("===== :launcher")):
-                start = index
-                start_section = section
-
-    if start is not None:
-        body = []
-        for line in lines[start + 1:]:
-            if not line.strip():
-                break
-            body.append(line)
-        configuration = DEPENDENCIES_CONFIGURATION
-        project = start_section.strip("= ").replace(" dependencies", "").strip()
-    else:
-        body = lines
-        configuration = ""
-        project = ""
-
-    found = {}
-    modules = set()
-    for line in body:
-        tree = _DEPENDENCY_TREE_LINE.match(line)
-        if not tree:
-            continue
-        item = tree.group(1).strip()
-        if item.startswith("project ") or item.startswith(":"):
-            module = re.sub(r"\s+\((\*|c|n)\)$", "", item.replace("project ", "", 1)).strip()
-            if module:
-                modules.add(module)
-            continue
-        coordinate = _DEPENDENCY_COORDINATE.match(item)
-        if not coordinate:
-            continue
-        group, artifact, declared, resolved, flag = coordinate.groups()
-        if flag == "c":
-            continue
-        if resolved and resolved.count(":") == 2:
-            # Relocation such as com.android.support:x:28 -> androidx.y:z:1.0
-            new_group, new_artifact, version = resolved.split(":")
-            found.setdefault(f"{new_group}:{new_artifact}", set()).add(version)
-            continue
-        version = resolved or declared or ""
-        if version.startswith("{strictly"):
-            version = version[len("{strictly"):].strip(" }")
-        if version:
-            found.setdefault(f"{group}:{artifact}", set()).add(version)
-
-    return {
-        "found": {key: sorted(values) for key, values in found.items()},
-        "modules": sorted(modules),
-        "configuration": configuration,
-        "project": project,
-    }
-
-
-DEPENDENCY_COLUMNS = (("adapter", "Adapter"), ("native", "Native"), ("unity", "Unity_plugin"))
-DEPENDENCY_STATUS_RANK = {"FAILED": 0, "NO MAPPING": 1, "CHECKING": 2, "PASSED": 3}
-
-
-INIT_CHECK_AUTO = "sdk check"
-# Sheet values meaning "do not check this cell": Skip, or "Chưa có" (the game
-# does not have this SDK yet). Such a row is N/A in the sheet.
-SKIP_VALUES = {"skip", "chưa có", "chua co"}
-SKIPPED_STATUS = "NOT TEST"
-
-
-def _is_skip_value(value):
-    return " ".join(str(value or "").split()).casefold() in SKIP_VALUES
-# Sheet rows checked elsewhere (Git): kept in the copied order, left empty.
-NOT_CHECKED_AUTO = {"gitlab"}
-
-
-def _dependency_expected_rows(expected_text):
-    """Parse expected lines copied from the test-case sheet.
-
-    Accepted: "ID<TAB>Name<TAB>Adapter<TAB>Native<TAB>Unity_plugin<TAB>Auto"
-    (columns A-F of the sheet); the ID and the trailing columns are optional.
-    The header row is skipped. Returns (row_id, name, [adapter, native, unity], auto).
-    """
-    rows = []
-    for raw_line in str(expected_text or "").splitlines():
-        if not raw_line.strip():
-            continue
-        cells = [cell.strip() for cell in raw_line.split("\t")]
-        if len(cells) == 1:
-            # Lines typed with spaces: "Name  1.0" keeps the value as Adapter.
-            cells = [part.strip() for part in re.split(r"\s{2,}", raw_line.strip())]
-        row_id = ""
-        if cells and re.fullmatch(r"\d+", cells[0]):
-            row_id = cells.pop(0)
-        elif cells and cells[0].casefold() == "id":
-            continue
-        if not cells or not cells[0]:
-            continue
-        name = cells[0]
-        padded = cells + ["", "", "", ""]
-        values = padded[1:4]
-        auto = padded[4]
-        if name.casefold() in {"ads network", "network", "name"} and any(
-            value.casefold() in {"adapter", "native", "sdk"} for value in values
-        ):
-            continue
-        rows.append((row_id, name, values, auto))
-    return rows
-
-
-def _is_init_row(auto):
-    return str(auto or "").strip().casefold() == INIT_CHECK_AUTO
-
-
-def _init_columns(name, auto, mapping=None):
-    """Columns checked from the game log: Adapter and Native for "SDK Check"
-    rows, or the columns the mapping lists under "init" for other rows."""
-    if _is_init_row(auto):
-        return ["adapter", "native"]
-    return list(((mapping or {}).get(name) or {}).get("init") or [])
-
-
-def _active_init_columns(name, values, auto, mapping=None):
-    """Init columns that really have a version to look for ("Skip" and empty excluded)."""
-    active = []
-    for column in _init_columns(name, auto, mapping):
-        value = values[0 if column == "adapter" else 1]
-        if value and not _is_skip_value(value):
-            active.append(column)
-    return active
-
-
-def dependencies_init_sdk_text(expected_text, mapping=None):
-    """SDK Check input (Ads Network / Adapter / Native) for the rows checked from the game log."""
-    lines = ["Ads Network\tAdapter\tNative"]
-    for _row_id, name, values, auto in _dependency_expected_rows(expected_text):
-        # "Skip" in the sheet: not checked at all (also not from the game log).
-        columns = _active_init_columns(name, values, auto, mapping)
-        adapter = values[0] if "adapter" in columns else ""
-        native = values[1] if "native" in columns else ""
-        if adapter or native:
-            lines.append(f"{name}\t{adapter}\t{native}")
-    return "\n".join(lines) if len(lines) > 1 else ""
-
-
-_PERMISSION_ROW = re.compile(r"^[A-Za-z0-9_{}]+(?:\.[A-Za-z0-9_{}]+)*\.[A-Z][A-Z0-9_]+$")
-_APK_VERSION = re.compile(r"\d+(?:\.\d+)*")
-
-
-def _is_permission_row(name):
-    return bool(_PERMISSION_ROW.match(str(name or "").strip().rstrip(",").strip()))
-
-
-def collect_apk_check_data(apk_path):
-    """Everything the Dependencies check reads from an APK, using the existing
-    "Google Services & Meta-INF" and "Permission & Manifest" extractors."""
-    permissions, metadata, attributes, error = extract_manifest_data(apk_path)
-    versions = scan_archive_for_files(apk_path, TARGET_APK_FILE_PATHS)
-    if not isinstance(versions, dict) or "error" in versions:
-        versions = {}
-    values = dict(versions)
-    values.update({key: value for key, value in (metadata or {}).items() if value})
-    return {
-        "values": values,
-        "attributes": attributes or {},
-        "permissions": sorted({str(item).strip() for item in (permissions or []) if str(item).strip()}),
-        "package": str((attributes or {}).get("Package Name") or "").strip(),
-        "error": error,
-    }
-
-
-def _apk_comparable(value):
-    """'unity-6.10.0' -> '6.10.0', '1.9.5#2' -> '1.9.5'."""
-    match = _APK_VERSION.search(str(value or ""))
-    return match.group(0) if match else str(value or "").strip()
-
-
-def _sdk_log_key(name):
-    return re.sub(r"[^a-z0-9]", "", str(name or "").lower())
-
-
-def fetch_dependencies_init(sdk_text, main_url=None, timeout=4, clear=False):
-    """Run the SDK Check engine of EventInspector on the "SDK Check" rows and
-    read, per network, whether the game log printed the expected versions.
-
-    The engine lives in the EventInspector instance that started this Services
-    Checker (EVENTINSPECTOR_MAIN_URL) because that app owns the USB device log
-    readers. Returns {"networks": {key: {"adapter"|"native": {expected, actual,
-    status}}}, "devices": [...], "connected": [...], "active": bool, "error": str}.
-    """
-    base = (main_url or os.environ.get("EVENTINSPECTOR_MAIN_URL") or "").rstrip("/")
-    result = {"networks": {}, "devices": [], "connected": [], "active": False, "paused": False, "error": ""}
-    if not base:
-        result["error"] = "The game log check is only available inside EventInspector."
-        return result
-    try:
-        response = requests.post(
-            f"{base}/api/dependencies-log/start",
-            json={"sdk_text": sdk_text, "clear": bool(clear)},
-            timeout=timeout,
-        )
-        response.raise_for_status()
-        payload = response.json() or {}
-    except Exception as exc:
-        result["error"] = f"Could not read the game log: {exc}"
-        return result
-    result["active"] = bool(payload.get("active"))
-    result["paused"] = bool(payload.get("paused"))
-    result["connected"] = [str(name) for name in payload.get("connected") or []]
-    rank = {"FAILED": 0, "PASSED": 1, "CHECKING": 2}
-    for device in (payload.get("devices") or {}).values():
-        result["devices"].append(str(device.get("name") or ""))
-        for name, columns in (device.get("networks") or {}).items():
-            merged = result["networks"].setdefault(_sdk_log_key(name), {})
-            for column, check in (columns or {}).items():
-                # Several devices: a PASSED or FAILED result beats CHECKING.
-                current = merged.get(column)
-                if current is None or rank.get(check.get("status"), 9) < rank.get(current.get("status"), 9):
-                    merged[column] = dict(check)
-    return result
-
-
-def _lookup_dependency_value(source, report, apk):
-    """Return (source label, found versions list) for one mapped source, or None
-    when that source was not provided (the check is then skipped)."""
-    found = (report or {}).get("found") or {}
-    if source == "skip":
-        # A value these files cannot show (Unity package versions, Gradle plugins).
-        return None
-    if source.startswith("apk:") or source.startswith("manifest:"):
-        if apk is None:
-            return None
-        kind, key = source.split(":", 1)
-        bucket = apk["values"] if kind == "apk" else apk["attributes"]
-        value = str(bucket.get(key) or "").strip()
-        return "APK", ([value] if value else [])
-    if source.startswith("module:"):
-        if report is None:
-            return None
-        prefix = source.split(":", 1)[1] + "-"
-        versions = sorted({
-            module.lstrip(":").split(":")[-1][len(prefix):]
-            for module in report.get("modules") or []
-            if module.lstrip(":").split(":")[-1].startswith(prefix)
-        })
-        return "Dependencies", versions
-    if report is None:
-        return None
-    versions = []
-    for artifact in source.split("|"):
-        for version in found.get(artifact.strip(), []):
-            if version not in versions:
-                versions.append(version)
-    return "Dependencies", versions
-
-
-def _dependency_init(name, init):
-    """Init status of one "SDK Check" row from the game log, or None."""
-    columns = (init or {}).get("networks", {}).get(_sdk_log_key(name))
-    if not columns:
-        return {"status": "CHECKING", "checks": []}
-    checks = []
-    for column, label in (("adapter", "Adapter"), ("native", "Native")):
-        check = columns.get(column)
-        if check:
-            status = check.get("status") or "CHECKING"
-            if status not in {"PASSED", "FAILED", "CHECKING"}:
-                status = "PASSED" if status == "FOUND" else "FAILED"
-            checks.append({"column": label, "expected": check.get("expected", ""),
-                           "actual": check.get("actual", ""), "status": status})
-    statuses = {check["status"] for check in checks} or {"CHECKING"}
-    status = "FAILED" if "FAILED" in statuses else ("CHECKING" if "CHECKING" in statuses else "PASSED")
-    return {"status": status, "checks": checks}
-
-
-def combine_dependency_status(file_status, init):
-    """Status for the sheet: the file result, but FAILED when the SDK did not
-    init with the expected version. Rows with no file check use the init."""
-    init_status = (init or {}).get("status")
-    if file_status:
-        return "FAILED" if init_status == "FAILED" else file_status
-    return init_status or ""
-
-
-def compare_dependencies_report(report, expected_text, mapping, apk=None, init=None):
-    """One result per expected row (sheet row), with a check per filled column.
-
-    Sources: Gradle libraries ("group:artifact") and local modules ("module:")
-    from the dependencies report; APK versions ("apk:") and manifest values
-    ("manifest:"); permission rows are checked against the APK permissions.
-    Checks whose file was not provided are skipped. Rows marked "SDK Check"
-    (sheet column Auto) also get an Init status from the game log when
-    ``init`` is given. The row status is FAILED if any check fails, NO MAPPING
-    if a column has nothing to look up, otherwise PASSED - the sheet value.
-    """
-    results = []
-    for row_id, name, values, auto in _dependency_expected_rows(expected_text):
-        checks = []
-        if str(auto or "").strip().casefold() in NOT_CHECKED_AUTO:
-            continue
-        if _is_permission_row(name) and not any(values):
-            if apk is not None:
-                permission = _resolve_manifest_permission(name.rstrip(",").strip(), apk.get("package") or "")
-                present = permission in apk.get("permissions", [])
-                checks.append({
-                    "column": "Permission",
-                    "source": "APK",
-                    "artifact": permission,
-                    "expected": "Present",
-                    "actual": "Present" if present else "Not found",
-                    "status": "PASSED" if present else "FAILED",
-                })
-        else:
-            entry = mapping.get(name) or {}
-            for (column, label), expected in zip(DEPENDENCY_COLUMNS, values):
-                if not expected or _is_skip_value(expected):
-                    continue
-                source = entry.get(column, "")
-                if not source:
-                    if not _is_init_row(auto):
-                        checks.append({"column": label, "source": "", "artifact": "", "expected": expected,
-                                       "actual": "", "status": "NO MAPPING"})
-                    continue
-                looked_up = _lookup_dependency_value(source, report, apk)
-                if looked_up is None:
-                    continue
-                source_label, actual_versions = looked_up
-                if source_label == "APK":
-                    actual_versions = [_apk_comparable(value) for value in actual_versions]
-                if expected.casefold() == "removed":
-                    status = "PASSED" if not actual_versions else "FAILED"
-                elif actual_versions == [expected]:
-                    status = "PASSED"
-                else:
-                    status = "FAILED"
-                checks.append({
-                    "column": label,
-                    "source": source_label,
-                    "artifact": source,
-                    "expected": expected,
-                    "actual": ", ".join(actual_versions) if actual_versions else "Not found",
-                    "status": status,
-                })
-        init_columns = _active_init_columns(name, values, auto, mapping)
-        row_init = _dependency_init(name, init) if (init is not None and init_columns) else None
-        if not checks and row_init is None:
-            skip_values = [value for value in values if value and _is_skip_value(value)]
-            if skip_values:
-                # Every value is "Skip" / "Chưa có": skipped on purpose -> NOT TEST,
-                # the sheet's Status value for a row not tested.
-                results.append({"id": row_id, "name": name, "file_status": SKIPPED_STATUS, "init": None,
-                                "status": SKIPPED_STATUS, "checks": [], "skipped": skip_values[0],
-                                "values": dict(zip(("Adapter", "Native", "Unity_plugin"), values))})
-            continue
-        file_status = (
-            min((check["status"] for check in checks), key=lambda s: DEPENDENCY_STATUS_RANK.get(s, 0))
-            if checks else ""
-        )
-        results.append({
-            "id": row_id,
-            "name": name,
-            "file_status": file_status,
-            "init": row_init,
-            "status": combine_dependency_status(file_status, row_init),
-            "checks": checks,
-            # The sheet values, shown even where no file check runs (Skip, log-only rows).
-            "values": dict(zip(("Adapter", "Native", "Unity_plugin"), values)),
-        })
-    return results
-
-
-def dependencies_extra_permissions(expected_text, apk):
-    """APK permissions that have no row in the expected list (not in the sheet)."""
-    if apk is None:
-        return []
-    listed = {
-        _resolve_manifest_permission(name.rstrip(",").strip(), apk.get("package") or "")
-        for _row_id, name, values, _auto in _dependency_expected_rows(expected_text)
-        if _is_permission_row(name) and not any(values)
-    }
-    return [permission for permission in apk.get("permissions", []) if permission not in listed]
-
 def get_debug_keystore_path():
     """Attempts to find the default Android debug.keystore path."""
     home = Path.home()
@@ -1267,17 +859,6 @@ HTML_TEMPLATE = """
         html.dark .status-failed { color: #f87171; }
         html.dark .status-strange { color: #fbbf24; }
         html.dark .status-info { color: #8b929d; }
-        .dep-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-        .dep-table th, .dep-table td { border-bottom: 1px solid #e5e7eb; padding: 0.4rem 0.5rem; text-align: left; vertical-align: top; }
-        .dep-table th { background-color: #f9fafb; color: #374151; font-weight: 600; }
-        .dep-table td:nth-child(2) { max-width: 20rem; overflow-wrap: anywhere; }
-        .dep-table td.dep-comment { max-width: 18rem; font-size: 0.78rem; color: #6b7280; }
-        html.dark .dep-table td.dep-comment { color: #8b929d; }
-        .dep-table th:nth-last-child(2), .dep-table td:nth-last-child(2) { white-space: nowrap; }
-        .dep-table td.dep-artifact { color: #6b7280; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; }
-        html.dark .dep-table th { background-color: #272c34; color: #d1d5db; }
-        html.dark .dep-table th, html.dark .dep-table td { border-bottom-color: #2f3540; }
-        html.dark .dep-table td.dep-artifact { color: #8b929d; }
         html.dark .spinner { border-color: rgba(255, 255, 255, 0.12); border-left-color: #60a5fa; }
         html.dark .keystore-info-hardcoded { background-color: rgba(99, 102, 241, 0.12); border-color: rgba(129, 140, 248, 0.35); color: #a5b4fc; }
     </style>
@@ -1289,7 +870,6 @@ HTML_TEMPLATE = """
             <button id="tab-gradle-verifier" class="tab-button">Gradle Version Verifier</button>
             <button id="tab-podfile-verifier" class="tab-button">Podfile Version Verifier</button>
             <button id="tab-manifest-analyzer" class="tab-button">Permission & Manifest Data</button>
-            <button id="tab-dependencies-check" class="tab-button">Dependencies check</button>
             <button id="tab-aab-converter" class="tab-button">AAB to APK Converter</button>
         </div>
 
@@ -1427,58 +1007,6 @@ HTML_TEMPLATE = """
             </div>
         </div>
 
-        <div id="dependencies-check-content" class="tab-content">
-            <div class="card" id="dependencies-upload-section">
-                <div class="flex items-center justify-between gap-4 flex-wrap mb-4">
-                    <h2 class="text-xl font-semibold text-gray-700 mb-0">Dependencies check</h2>
-                    <div class="flex items-center gap-3 flex-wrap">
-                        <label for="dependencies-check-preset" class="text-sm font-semibold text-gray-700">Saved Check List:</label>
-                        <select id="dependencies-check-preset" class="border border-gray-300 rounded-md px-3 py-2 text-sm bg-white min-w-[220px]">
-                            <option value="">Manual input</option>
-                        </select>
-                        <button id="reload-dependencies-check-presets" type="button" class="button button-secondary text-sm py-2 px-3">Reload</button>
-                    </div>
-                </div>
-                <form id="dependencies-upload-form" method="post" action="/analyze_dependencies" enctype="multipart/form-data">
-                    <div class="mb-4">
-                        <label for="dependencies_file_scan" class="block text-sm font-medium text-gray-700 mb-1">Gradle dependencies report (android_gradle_dependencies.txt):</label>
-                        <input type="file" name="dependencies_file" id="dependencies_file_scan" class="file-input" accept=".txt,.log,text/plain">
-                    </div>
-                    <div class="mb-4">
-                        <label for="dependencies_apk_file" class="block text-sm font-medium text-gray-700 mb-1">APK (optional - checks Meta-INF versions, Manifest SDK values, AppMetrica Unity and permissions):</label>
-                        <input type="file" name="apk_file" id="dependencies_apk_file" class="file-input" accept=".apk">
-                    </div>
-                    <div class="mb-4">
-                        <label class="inline-flex items-center gap-2 text-sm text-gray-700">
-                            <input type="checkbox" name="use_sdk_log" id="dependencies_use_sdk_log" value="1" checked>
-                            Check SDK init from the game log for the rows marked "SDK Check" (device on USB) - after pressing Check, open or reopen the game; Init status shows CHECKING until the SDK prints its version
-                        </label>
-                    </div>
-                    <div class="mb-4">
-                        <label for="dependencies_expected_versions" class="block text-sm font-medium text-gray-700 mb-1">Expected rows (sheet columns ID, Ads Network, Adapter, Native, Unity_plugin - separated by tabs; permission rows need the APK):</label>
-                        <textarea id="dependencies_expected_versions" name="expected_versions" class="textarea" rows="6" placeholder="ID&#9;Ads Network&#9;Adapter&#9;Native&#9;Unity_plugin&#10;1&#9;IronSource&#9;9.8.0&#9;9.8.0&#10;50&#9;Voodoo - MAX&#9;4.31.0.1&#10;74&#9;Firebase Remote Config&#9;&#9;24.0.1&#9;14.2.0"></textarea>
-                    </div>
-                    <button type="submit" class="button w-full">Check Dependencies</button>
-                </form>
-                <div id="dependencies-spinner" class="spinner hidden"></div>
-            </div>
-            <div class="card hidden" id="dependencies-results-section">
-                <h2 class="text-xl font-semibold text-gray-700 mb-4">Dependencies check results</h2>
-                <div id="dependencies-summary" class="mb-3 text-sm text-gray-600"></div>
-                <div class="flex items-center justify-between gap-3 flex-wrap mb-3">
-                    <label class="inline-flex items-center gap-2 text-sm text-gray-700">
-                        <input type="checkbox" id="dependencies-failed-only"> Show only FAILED / NO MAPPING
-                    </label>
-                    <button id="dependencies-finish-log" type="button" class="button button-secondary text-sm py-2 px-3 hidden" title="Stop waiting: SDKs still CHECKING did not print their version, mark their Init status FAILED">Finish log check</button>
-                    <button id="dependencies-restart-log" type="button" class="button button-secondary text-sm py-2 px-3 hidden" title="Forget the versions seen so far and wait for the game log again">Restart log check</button>
-                    <button id="dependencies-copy-status" type="button" class="button button-secondary text-sm py-2 px-3" title="One line per preset row in sheet order; rows this tab cannot check stay empty">Copy Status + Comment (sheet order)</button>
-                </div>
-                <div id="dependencies-output" class="overflow-x-auto"></div>
-                <div id="dependencies-extra-permissions" class="mt-4"></div>
-                <button id="reset-dependencies-check" class="button mt-6 w-full">Check Another Dependencies File</button>
-            </div>
-        </div>
-
         <div id="aab-converter-content" class="tab-content">
             <div class="card" id="aab-converter-upload-section">
                 <h2 class="text-xl font-semibold text-gray-700 mb-4">AAB to APK Converter</h2>
@@ -1577,24 +1105,7 @@ HTML_TEMPLATE = """
             { selectId: 'gradle-build-check-preset', reloadId: 'reload-gradle-build-check-presets', presetKey: 'gradle_presets', platform: 'android', inputId: 'gradle_expected_versions' },
             { selectId: 'podfile-build-check-preset', reloadId: 'reload-podfile-build-check-presets', presetKey: 'podfile_presets', platform: 'ios', inputId: 'podfile_expected_versions' },
             { selectId: 'manifest-check-preset', reloadId: 'reload-manifest-check-presets', presetKey: 'manifest_presets', platform: 'android', inputId: null },
-            { selectId: 'dependencies-check-preset', reloadId: 'reload-dependencies-check-presets', presetKey: 'dependencies_presets', platform: 'android', inputId: 'dependencies_expected_versions' },
         ];
-        const dependenciesUploadForm = document.getElementById('dependencies-upload-form');
-        const dependenciesUploadSection = document.getElementById('dependencies-upload-section');
-        const dependenciesResultsSection = document.getElementById('dependencies-results-section');
-        const dependenciesOutputDiv = document.getElementById('dependencies-output');
-        const dependenciesSummaryDiv = document.getElementById('dependencies-summary');
-        const dependenciesFailedOnly = document.getElementById('dependencies-failed-only');
-        const dependenciesSpinner = document.getElementById('dependencies-spinner');
-        const dependenciesExtraDiv = document.getElementById('dependencies-extra-permissions');
-        const tabDependenciesCheck = document.getElementById('tab-dependencies-check');
-        const resetDependenciesCheckButton = document.getElementById('reset-dependencies-check');
-        const dependenciesCopyStatusButton = document.getElementById('dependencies-copy-status');
-        const dependenciesRestartLogButton = document.getElementById('dependencies-restart-log');
-        const dependenciesFinishLogButton = document.getElementById('dependencies-finish-log');
-        let dependenciesExpectedText = '';
-        let dependenciesLogTimer = null;
-        let lastDependenciesResult = null;
 
         const tabApkAnalyzer = document.getElementById('tab-apk-analyzer');
         const tabGradleVerifier = document.getElementById('tab-gradle-verifier');
@@ -1963,269 +1474,6 @@ HTML_TEMPLATE = """
                     hideSpinner(manifestSpinner);
                     showMessage('An error occurred: ' + error.toString(), 'error');
                     manifestUploadSection.classList.remove('hidden');
-                }
-            });
-        }
-
-        function dependencyStatusClass(status) {
-            if (status === 'CHECKING' || status === 'N/A' || status === 'NOT TEST') return 'status-info';
-            return status === 'PASSED' ? 'status-passed' : (status === 'FAILED' ? 'status-failed' : 'status-strange');
-        }
-
-        // Same rule as the server: the file result, but FAILED when the SDK did
-        // not init with the expected version; rows without a file check use the init.
-        function combineDependencyStatus(fileStatus, init) {
-            const initStatus = init ? init.status : '';
-            if (fileStatus) return initStatus === 'FAILED' ? 'FAILED' : fileStatus;
-            return initStatus || '';
-        }
-
-        // Comment for the sheet: why a row is not PASSED.
-        function dependencyComment(row) {
-            if (row.skipped) return typeof row.skipped === 'string' ? row.skipped : 'Skip';
-            const parts = [];
-            (row.checks || []).forEach(check => {
-                if (check.status === 'NO MAPPING') {
-                    parts.push(`${check.column}: no library mapped`);
-                } else if (check.status === 'FAILED') {
-                    if (check.column === 'Permission') parts.push('Permission not found in APK');
-                    else if (String(check.expected).toLowerCase() === 'removed') parts.push(`${check.column}: still present ${check.actual} (expected Removed)`);
-                    else if (check.actual === 'Not found') parts.push(`${check.column}: not found in ${check.source === 'APK' ? 'APK' : 'dependencies'} (expected ${check.expected})`);
-                    else parts.push(`${check.column}: found ${check.actual}, expected ${check.expected}`);
-                }
-            });
-            const init = row.init;
-            if (init && init.status === 'FAILED') {
-                const failed = (init.checks || []).filter(check => check.status === 'FAILED');
-                if (!failed.length) parts.push('Init: not found in game log');
-                failed.forEach(check => {
-                    const actual = String(check.actual || '');
-                    if (!actual || actual.toUpperCase() === 'NOT FOUND') parts.push(`Init ${check.column}: not found in game log (expected ${check.expected})`);
-                    else if (actual.toUpperCase() === 'MISSING') parts.push(`Init ${check.column}: adapter missing in game log`);
-                    else parts.push(`Init ${check.column}: game log shows ${actual}, expected ${check.expected}`);
-                });
-            } else if (init && init.status === 'CHECKING') {
-                parts.push('Init: waiting for the game log');
-            }
-            return parts.join('; ');
-        }
-
-        function stopDependenciesLogPolling() {
-            if (dependenciesLogTimer) clearTimeout(dependenciesLogTimer);
-            dependenciesLogTimer = null;
-        }
-
-        // Rows read from the game log stay CHECKING until the device prints
-        // their version; refresh only those rows until none is CHECKING.
-        async function refreshDependenciesLogRows(clear = false) {
-            if (!lastDependenciesResult || !lastDependenciesResult.sdk_log) return;
-            const formData = new FormData();
-            formData.append('expected_versions', dependenciesExpectedText);
-            if (clear) formData.append('clear', '1');
-            try {
-                const response = await fetch('/dependencies_log/results', { method: 'POST', body: formData });
-                const data = await response.json();
-                if (!data.success || !lastDependenciesResult) return;
-                const updated = new Map((data.rows || []).map(row => [row.id + '|' + row.name, row.init]));
-                lastDependenciesResult.results = (lastDependenciesResult.results || []).map(row => {
-                    const key = row.id + '|' + row.name;
-                    if (!updated.has(key) || row.init_finished || row.skipped) return row;
-                    const init = updated.get(key);
-                    return Object.assign({}, row, { init, status: combineDependencyStatus(row.file_status, init) });
-                });
-                lastDependenciesResult.sdk_log = data.sdk_log;
-                renderDependenciesResults();
-            } catch (error) {
-                console.warn('Device log refresh failed:', error);
-            }
-            scheduleDependenciesLogPolling();
-        }
-
-        function scheduleDependenciesLogPolling() {
-            stopDependenciesLogPolling();
-            const rows = (lastDependenciesResult && lastDependenciesResult.results) || [];
-            if (rows.some(row => row.init && row.init.status === 'CHECKING' && !row.init_finished)) {
-                dependenciesLogTimer = setTimeout(() => refreshDependenciesLogRows(false), 3000);
-            }
-        }
-
-        // Status lines for the sheet's Status column, one per sheet ID from 1
-        // to the last checked ID. IDs this tab cannot check stay empty, so the
-        // block lines up when pasted into an empty Status column at ID 1.
-        function dependenciesStatusForSheet() {
-            const data = lastDependenciesResult || {};
-            const rows = data.results || [];
-            // CHECKING is not a result yet: its Status cell stays empty.
-            const line = row => (row.status === 'CHECKING' ? '' : row.status) + '\\t' + dependencyComment(row);
-            const byKey = new Map(rows.map(row => [row.id + '|' + row.name, row]));
-            // One line per expected row, in the sheet order of the preset; rows
-            // this tab cannot check (e.g. Gitlab) stay empty.
-            const order = data.expected_rows || rows;
-            return order.map(item => {
-                const row = byKey.get(item.id + '|' + item.name);
-                return row ? line(row) : '\\t';
-            }).join('\\n');
-        }
-
-        function renderDependenciesResults() {
-            if (!dependenciesOutputDiv || !lastDependenciesResult) return;
-            const data = lastDependenciesResult;
-            const rows = data.results || [];
-            const counts = { 'PASSED': 0, 'FAILED': 0, 'NO MAPPING': 0, 'CHECKING': 0 };
-            rows.forEach(row => { counts[row.status] = (counts[row.status] || 0) + 1; });
-            const initCounts = { 'PASSED': 0, 'FAILED': 0, 'CHECKING': 0 };
-            rows.forEach(row => { if (row.init) initCounts[row.init.status] = (initCounts[row.init.status] || 0) + 1; });
-            const source = [data.project, data.configuration].filter(Boolean).join(' ');
-            const files = [];
-            if (data.filename) files.push(`<strong>${escapeHtml(data.filename)}</strong>` + (source ? ` (${escapeHtml(source)}, ${escapeHtml(data.library_count)} libraries)` : ''));
-            if (data.sdk_log && !data.sdk_log.error) files.push('<strong>Game log</strong>');
-            if (data.apk_filename) files.push(`<strong>${escapeHtml(data.apk_filename)}</strong>` + (data.apk_package ? ` (${escapeHtml(data.apk_package)})` : ''));
-            dependenciesSummaryDiv.innerHTML =
-                files.join(' + ') + ` - ${rows.length} sheet rows checked.<br>` +
-                (data.apk_error ? `<span class="status-strange">APK: ${escapeHtml(data.apk_error)}</span><br>` : '') +
-                (data.sdk_log ? (data.sdk_log.error
-                    ? `<span class="status-strange">Game log: ${escapeHtml(data.sdk_log.error)}</span><br>`
-                    : `Game log: ${(data.sdk_log.connected || []).length ? 'watching ' + escapeHtml(data.sdk_log.connected.join(', ')) : '<span class="status-strange">no device connected</span>'}` +
-                      (initCounts['CHECKING'] ? ' - open or reopen the game so the SDKs print their versions' : '') +
-                      (data.sdk_log.paused ? ' <span class="status-strange">(log is paused in the main window)</span>' : '') + '<br>' +
-                      `Init: <span class="status-passed">PASSED ${initCounts['PASSED']}</span> · <span class="status-failed">FAILED ${initCounts['FAILED']}</span> · <span class="status-info">CHECKING ${initCounts['CHECKING']}</span><br>`) : '') +
-                `<span class="status-passed">PASSED ${counts['PASSED']}</span> · ` +
-                `<span class="status-failed">FAILED ${counts['FAILED']}</span> · ` +
-                `<span class="status-strange">NO MAPPING ${counts['NO MAPPING']}</span>` +
-                (counts['CHECKING'] ? ` · <span class="status-info">CHECKING ${counts['CHECKING']}</span>` : '') +
-                (counts['NOT TEST'] ? ` · <span class="status-info">NOT TEST (Skip / Chưa có) ${counts['NOT TEST']}</span>` : '');
-            if (dependenciesRestartLogButton) dependenciesRestartLogButton.classList.toggle('hidden', !data.sdk_log);
-            if (dependenciesFinishLogButton) dependenciesFinishLogButton.classList.toggle('hidden', !initCounts['CHECKING']);
-            const extra = data.extra_permissions || [];
-            if (dependenciesExtraDiv) {
-                dependenciesExtraDiv.innerHTML = extra.length
-                    ? `<div class="warning-message"><strong>Permissions in the APK that are not in the sheet (${extra.length}):</strong><br>${extra.map(escapeHtml).join('<br>')}</div>`
-                    : '';
-            }
-            if (!rows.length) {
-                dependenciesOutputDiv.innerHTML = '<p class="text-gray-600">No expected versions. Choose a Saved Check List or type the lines to check.</p>';
-                return;
-            }
-            const failedOnly = dependenciesFailedOnly && dependenciesFailedOnly.checked;
-            const visible = failedOnly ? rows.filter(row => row.status !== 'PASSED') : rows;
-            const columnCell = (row, label) => {
-                const check = (row.checks || []).find(item => item.column === label || (label === 'Adapter' && item.column === 'Permission'));
-                if (!check) {
-                    // No file check for this cell: still show the sheet value (e.g. Skip).
-                    const value = (row.values || {})[label] || '';
-                    const initCheck = row.init ? (row.init.checks || []).find(item => item.column === label) : null;
-                    const note = initCheck && initCheck.status !== 'PASSED'
-                        ? `<br><span class="${dependencyStatusClass(initCheck.status)}">${initCheck.status === 'CHECKING' ? 'waiting for the game log' : 'log ' + escapeHtml(initCheck.actual || 'NOT FOUND')}</span>`
-                        : '';
-                    return `<td title="${row.init ? 'Checked from the game log' : ''}">${escapeHtml(value)}${note}</td>`;
-                }
-                const found = check.status === 'PASSED'
-                    ? ''
-                    : `<br><span class="${dependencyStatusClass(check.status)}">${check.status === 'NO MAPPING' ? 'no library mapped' : (check.status === 'CHECKING' ? 'waiting for the game log' : 'found ' + escapeHtml(check.actual))}</span>`;
-                const shown = check.column === 'Permission' ? 'Present' : check.expected;
-                return `<td title="${escapeHtml(check.artifact)}">${escapeHtml(shown)}${found}</td>`;
-            };
-            dependenciesOutputDiv.innerHTML =
-                '<table class="dep-table"><thead><tr><th>ID</th><th>Ads Network</th><th>Adapter</th><th>Native</th><th>Unity_plugin</th><th>Source</th><th>Init status</th><th>Status</th><th>Comment</th></tr></thead><tbody>' +
-                visible.map(row => {
-                    const sources = [...new Set((row.checks || []).map(check => check.source).filter(Boolean))];
-                    if (row.init) sources.push('Log');
-                    const initTitle = row.init ? (row.init.checks || []).map(check => `${check.column}: ${check.actual || '-'} / ${check.expected}`).join(', ') : '';
-                    return `<tr data-status="${escapeHtml(row.status)}">` +
-                        `<td>${escapeHtml(row.id)}</td><td>${escapeHtml(row.name)}</td>` +
-                        columnCell(row, 'Adapter') + columnCell(row, 'Native') + columnCell(row, 'Unity_plugin') +
-                        `<td class="text-xs text-gray-500">${escapeHtml(sources.join(' + '))}</td>` +
-                        (row.init ? `<td class="${dependencyStatusClass(row.init.status)}" title="${escapeHtml(initTitle)}">${escapeHtml(row.init.status)}</td>` : '<td class="status-info" title="Not an SDK Check row: no init check">N/A</td>') +
-                        `<td class="${dependencyStatusClass(row.status)}">${escapeHtml(row.status)}</td>` +
-                        `<td class="dep-comment">${escapeHtml(dependencyComment(row))}</td></tr>`;
-                }).join('') +
-                '</tbody></table>';
-        }
-
-        if (dependenciesFinishLogButton) {
-            dependenciesFinishLogButton.addEventListener('click', () => {
-                if (!lastDependenciesResult) return;
-                stopDependenciesLogPolling();
-                lastDependenciesResult.results = (lastDependenciesResult.results || []).map(row => {
-                    if (!row.init || row.init.status !== 'CHECKING') return row;
-                    const checks = (row.init.checks || []).map(check => check.status === 'CHECKING' ? Object.assign({}, check, { status: 'FAILED', actual: 'NOT FOUND' }) : check);
-                    const init = { status: 'FAILED', checks };
-                    return Object.assign({}, row, { init, init_finished: true, status: combineDependencyStatus(row.file_status, init) });
-                });
-                renderDependenciesResults();
-                showMessage('Log check finished: SDKs that did not print their version are marked FAILED (Init).', 'warning');
-            });
-        }
-
-        if (dependenciesRestartLogButton) {
-            dependenciesRestartLogButton.addEventListener('click', () => {
-                stopDependenciesLogPolling();
-                if (lastDependenciesResult) {
-                    lastDependenciesResult.results = (lastDependenciesResult.results || []).map(row => Object.assign({}, row, { init_finished: false }));
-                }
-                refreshDependenciesLogRows(true);
-                showMessage('Log check restarted. Open or reopen the game on the device.', 'info');
-            });
-        }
-
-        if (dependenciesCopyStatusButton) {
-            dependenciesCopyStatusButton.addEventListener('click', async () => {
-                const text = dependenciesStatusForSheet();
-                try {
-                    await navigator.clipboard.writeText(text);
-                } catch (error) {
-                    const area = document.createElement('textarea');
-                    area.value = text;
-                    document.body.appendChild(area);
-                    area.select();
-                    document.execCommand('copy');
-                    area.remove();
-                }
-                const waiting = ((lastDependenciesResult && lastDependenciesResult.results) || []).filter(row => row.init && row.init.status === 'CHECKING').map(row => row.id || row.name);
-                showMessage('Status and Comment copied in the sheet row order (2 columns). Paste at the Status cell of the first row.' +
-                    (waiting.length ? ` Init still CHECKING: ${escapeHtml(waiting.join(', '))}.` : ''), waiting.length ? 'warning' : 'info');
-            });
-        }
-
-        if (dependenciesFailedOnly) dependenciesFailedOnly.addEventListener('change', renderDependenciesResults);
-
-        if (dependenciesUploadForm) {
-            dependenciesUploadForm.addEventListener('submit', async (e) => {
-                e.preventDefault();
-                clearMessages();
-                showSpinner(dependenciesSpinner);
-                dependenciesResultsSection.classList.add('hidden');
-                dependenciesOutputDiv.innerHTML = '';
-                stopDependenciesLogPolling();
-                const formData = new FormData(dependenciesUploadForm);
-                const hasReport = document.getElementById('dependencies_file_scan').files.length > 0;
-                const hasApk = document.getElementById('dependencies_apk_file').files.length > 0;
-                const useLog = document.getElementById('dependencies_use_sdk_log').checked;
-                if (!hasReport && !hasApk && !useLog) {
-                    hideSpinner(dependenciesSpinner);
-                    showMessage('Select a dependencies file, an APK, or both.', 'error');
-                    return;
-                }
-                try {
-                    const response = await fetch('/analyze_dependencies', { method: 'POST', body: formData });
-                    const data = await response.json();
-                    hideSpinner(dependenciesSpinner);
-                    if (data.success) {
-                        lastDependenciesResult = data;
-                        dependenciesExpectedText = String(formData.get('expected_versions') || '');
-                        renderDependenciesResults();
-                        scheduleDependenciesLogPolling();
-                        dependenciesResultsSection.classList.remove('hidden');
-                        dependenciesUploadSection.classList.add('hidden');
-                        showMessage('Dependencies check complete.', 'info');
-                    } else {
-                        showMessage(escapeHtml(data.error || 'Failed to check the dependencies file.'), 'error');
-                        dependenciesUploadSection.classList.remove('hidden');
-                    }
-                } catch (error) {
-                    hideSpinner(dependenciesSpinner);
-                    showMessage('An error occurred during the dependencies check: ' + escapeHtml(error.toString()), 'error');
-                    dependenciesUploadSection.classList.remove('hidden');
                 }
             });
         }
@@ -2690,16 +1938,6 @@ HTML_TEMPLATE = """
                 if(manifestAttributesOutputDiv) manifestAttributesOutputDiv.innerHTML = '';
                 if(manifestPermissionsOutputDiv) manifestPermissionsOutputDiv.innerHTML = '';
                 if(manifestMetadataOutputDiv) manifestMetadataOutputDiv.innerHTML = '';
-            } else if (mode === 'dependencies-check') {
-                if(dependenciesUploadForm) dependenciesUploadForm.reset();
-                restoreSelectedBuildCheckPreset('dependencies-check-preset');
-                stopDependenciesLogPolling();
-                lastDependenciesResult = null;
-                if(dependenciesUploadSection) dependenciesUploadSection.classList.remove('hidden');
-                if(dependenciesResultsSection) dependenciesResultsSection.classList.add('hidden');
-                if(dependenciesOutputDiv) dependenciesOutputDiv.innerHTML = '';
-                if(dependenciesSummaryDiv) dependenciesSummaryDiv.innerHTML = '';
-                if(dependenciesExtraDiv) dependenciesExtraDiv.innerHTML = '';
             } else if (mode === 'aab-converter') {
                 if(aabConverterUploadForm) aabConverterUploadForm.reset();
                 if(aabConverterUploadSection) aabConverterUploadSection.classList.remove('hidden');
@@ -2714,9 +1952,7 @@ HTML_TEMPLATE = """
             if (tabGradleVerifier) tabGradleVerifier.addEventListener('click', () => switchTab('gradle-verifier'));
             if (tabPodfileVerifier) tabPodfileVerifier.addEventListener('click', () => switchTab('podfile-verifier'));
             if (tabManifestAnalyzer) tabManifestAnalyzer.addEventListener('click', () => switchTab('manifest-analyzer'));
-            if (tabDependenciesCheck) tabDependenciesCheck.addEventListener('click', () => switchTab('dependencies-check'));
             if (tabAabConverter) tabAabConverter.addEventListener('click', () => switchTab('aab-converter'));
-            if (resetDependenciesCheckButton) resetDependenciesCheckButton.addEventListener('click', () => { clearMessages(); resetApp('dependencies-check'); });
 
             if (resetApkAnalyzerButton) resetApkAnalyzerButton.addEventListener('click', () => { clearMessages(); resetApp('apk-analyzer'); });
             if (resetGradleVerifierButton) resetGradleVerifierButton.addEventListener('click', () => { clearMessages(); resetApp('gradle-verifier'); });
@@ -2758,8 +1994,6 @@ PODFILE_CHECK_PRESETS_FILENAME = "podfile_check_presets.json"
 MANIFEST_CHECK_PRESETS_FILENAME = "manifest_check_presets.json"
 GRADLE_LIB_MAPPING_FILENAME = "gradle_lib_mapping.json"
 PODFILE_LIB_MAPPING_FILENAME = "podfile_lib_mapping.json"
-DEPENDENCIES_CHECK_PRESETS_FILENAME = "dependencies_check_presets.json"
-DEPENDENCIES_LIB_MAPPING_FILENAME = "dependencies_lib_mapping.json"
 
 # Presets are live data. The Service Checker always refreshes these files when
 # its page starts, and the Reload buttons repeat the same operation. `main` is
@@ -2780,13 +2014,11 @@ SERVICES_CHECKER_PRESET_FILENAMES = (
     GRADLE_CHECK_PRESETS_FILENAME,
     PODFILE_CHECK_PRESETS_FILENAME,
     MANIFEST_CHECK_PRESETS_FILENAME,
-    DEPENDENCIES_CHECK_PRESETS_FILENAME,
 )
 SERVICES_CHECKER_REMOTE_DATA_FILENAMES = (
     *SERVICES_CHECKER_PRESET_FILENAMES,
     GRADLE_LIB_MAPPING_FILENAME,
     PODFILE_LIB_MAPPING_FILENAME,
-    DEPENDENCIES_LIB_MAPPING_FILENAME,
 )
 
 # Keep the payload returned by the most recent successful Git refresh in
@@ -2921,8 +2153,6 @@ def _fetch_remote_preset(filename, revision=None):
                 raise ValueError("gradle_mapping_must_contain_group_artifact_entries")
             if filename == PODFILE_LIB_MAPPING_FILENAME and not _normalize_podfile_lib_mapping(decoded):
                 raise ValueError("podfile_mapping_must_contain_pod_entries")
-            if filename == DEPENDENCIES_LIB_MAPPING_FILENAME and not _normalize_dependencies_lib_mapping(decoded):
-                raise ValueError("dependencies_mapping_must_contain_group_artifact_entries")
             return payload, branch
         except Exception as exc:
             last_error = exc
@@ -3069,65 +2299,6 @@ def _load_podfile_check_presets():
 
 def _load_manifest_check_presets():
     return _load_preset_file(MANIFEST_CHECK_PRESETS_FILENAME, "android")
-
-
-def _load_dependencies_check_presets():
-    return _load_preset_file(DEPENDENCIES_CHECK_PRESETS_FILENAME, "android")
-
-
-def _normalize_dependencies_lib_mapping(payload):
-    """Return name -> {"adapter": "group:artifact", "native": ...} from JSON.
-
-    A plain "group:artifact" string applies to both columns.
-    """
-    if not isinstance(payload, dict):
-        return {}
-    mapping = {}
-    for raw_name, raw_value in payload.items():
-        name = str(raw_name or "").strip()
-        if not name:
-            continue
-        if isinstance(raw_value, str):
-            raw_value = {"adapter": raw_value, "native": raw_value}
-        if not isinstance(raw_value, dict):
-            continue
-        entry = {}
-        for column, _label in DEPENDENCY_COLUMNS:
-            artifact = str(raw_value.get(column) or "").strip()
-            # "a:b|c:d": the same library published under another name (renamed artifact).
-            is_artifacts = artifact and all(part.strip().count(":") == 1 for part in artifact.split("|"))
-            if artifact == "skip" or artifact.startswith(("apk:", "manifest:", "module:")) or is_artifacts:
-                entry[column] = artifact
-        # "init": columns also checked from the game log although the sheet row
-        # is not marked "SDK Check" (e.g. a MAX adapter the log reports).
-        init_columns = [str(c).strip().lower() for c in (raw_value.get("init") or []) if str(c).strip().lower() in {"adapter", "native"}]
-        if init_columns:
-            entry["init"] = init_columns
-        if entry:
-            mapping[name] = entry
-    return mapping
-
-
-def _load_dependencies_lib_mapping():
-    """Load the latest remote Dependencies mapping, with cache and offline fallback."""
-    payload_candidates = []
-    live_payload = _live_remote_preset_payloads.get(DEPENDENCIES_LIB_MAPPING_FILENAME)
-    if live_payload is not None:
-        try:
-            payload_candidates.append(json.loads(live_payload.decode("utf-8")))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            pass
-    for path in _preset_file_candidates(DEPENDENCIES_LIB_MAPPING_FILENAME):
-        try:
-            with open(path, "r", encoding="utf-8") as handle:
-                payload_candidates.append(json.load(handle))
-        except Exception as exc:
-            logger.warning("Dependencies mapping file unavailable (%s): %s", path, exc)
-    for payload in payload_candidates:
-        mapping = _normalize_dependencies_lib_mapping(payload)
-        if mapping:
-            return mapping
-    return {}
 
 
 def _normalize_gradle_lib_mapping(payload):
@@ -3320,7 +2491,6 @@ def get_build_check_presets_final():
     gradle_presets = _load_gradle_check_presets()
     podfile_presets = _load_podfile_check_presets()
     manifest_presets = _load_manifest_check_presets()
-    dependencies_presets = _load_dependencies_check_presets()
     loaded_preset_files = _preset_file_metadata()
     if len(refreshed) == len(SERVICES_CHECKER_REMOTE_DATA_FILENAMES):
         source = 'github'
@@ -3342,7 +2512,6 @@ def get_build_check_presets_final():
         'gradle_presets': gradle_presets,
         'podfile_presets': podfile_presets,
         'manifest_presets': manifest_presets,
-        'dependencies_presets': dependencies_presets,
     })
 
 @app.route('/get_keystore_config') # New endpoint
@@ -3457,97 +2626,6 @@ def analyze_gradle():
             return jsonify({'success': False, 'error': f'An error occurred processing the gradle file: {str(e)}'})
     else:
         return jsonify({'success': False, 'error': 'Invalid file type. Please upload a .gradle file.'})
-
-
-def _dependencies_init_summary(init):
-    if init is None:
-        return None
-    return {
-        'active': init['active'],
-        'paused': init.get('paused', False),
-        'devices': init['devices'],
-        'connected': init['connected'],
-        'error': init['error'],
-    }
-
-
-@app.route('/dependencies_log/results', methods=['POST'])
-def dependencies_log_results():
-    """Live refresh of the Init status of the "SDK Check" rows."""
-    expected_text = request.form.get('expected_versions', '')
-    clear = request.form.get('clear', '') in {'1', 'true'}
-    mapping = _load_dependencies_lib_mapping()
-    init = fetch_dependencies_init(dependencies_init_sdk_text(expected_text, mapping), clear=clear)
-    rows = []
-    for row_id, name, values, auto in _dependency_expected_rows(expected_text):
-        if _active_init_columns(name, values, auto, mapping):
-            rows.append({'id': row_id, 'name': name, 'init': _dependency_init(name, init)})
-    return jsonify({'success': True, 'rows': rows, 'sdk_log': _dependencies_init_summary(init)})
-
-
-@app.route('/analyze_dependencies', methods=['POST'])
-def analyze_dependencies():
-    """Check a `gradle dependencies` report and/or an APK against the expected rows."""
-    dependencies_file = request.files.get('dependencies_file')
-    apk_file = request.files.get('apk_file')
-    has_report = dependencies_file is not None and dependencies_file.filename != ''
-    has_apk = apk_file is not None and apk_file.filename != ''
-    use_sdk_log = request.form.get('use_sdk_log', '') in {'1', 'true', 'on'}
-    if not has_report and not has_apk and not use_sdk_log:
-        return jsonify({'success': False, 'error': 'Select a dependencies file, an APK, or both.'})
-    if has_apk and not apk_file.filename.lower().endswith('.apk'):
-        return jsonify({'success': False, 'error': 'The APK file must end with .apk'})
-    expected_text = request.form.get('expected_versions', '')
-    apk_path = None
-    try:
-        report = None
-        if has_report:
-            report = parse_gradle_dependencies_report(dependencies_file.read().decode('utf-8', errors='replace'))
-            if not report['found']:
-                return jsonify({
-                    'success': False,
-                    'error': 'No libraries found in the dependencies file. Use the text output of "gradle dependencies".',
-                })
-        apk = None
-        if has_apk:
-            apk_path = os.path.join(
-                app.config['UPLOAD_FOLDER'],
-                f"temp_apk_dependencies_{secrets.token_hex(8)}_{re.sub(r'[^A-Za-z0-9._-]', '_', apk_file.filename)}",
-            )
-            apk_file.save(apk_path)
-            apk = collect_apk_check_data(apk_path)
-        mapping = _load_dependencies_lib_mapping()
-        init = fetch_dependencies_init(dependencies_init_sdk_text(expected_text, mapping)) if use_sdk_log else None
-        results = compare_dependencies_report(report, expected_text, mapping, apk, init)
-        return jsonify({
-            'success': True,
-            'filename': dependencies_file.filename if has_report else '',
-            'apk_filename': apk_file.filename if has_apk else '',
-            'apk_package': (apk or {}).get('package', ''),
-            'apk_error': (apk or {}).get('error') or '',
-            'configuration': (report or {}).get('configuration', ''),
-            'project': (report or {}).get('project', ''),
-            'library_count': len((report or {}).get('found') or {}),
-            'modules': (report or {}).get('modules', []),
-            'extra_permissions': dependencies_extra_permissions(expected_text, apk),
-            # Every expected row in sheet order: Copy writes one line per row,
-            # so the block lines up with the sheet even with ID gaps or repeats.
-            'expected_rows': [
-                {'id': row_id, 'name': name}
-                for row_id, name, _values, _auto in _dependency_expected_rows(expected_text)
-            ],
-            'sdk_log': _dependencies_init_summary(init),
-            'results': results,
-        })
-    except Exception as e:
-        logger.error(f"Error processing dependencies check: {e}", exc_info=True)
-        return jsonify({'success': False, 'error': f'An error occurred during the dependencies check: {str(e)}'})
-    finally:
-        if apk_path and os.path.exists(apk_path):
-            try:
-                os.remove(apk_path)
-            except OSError as exc:
-                logger.error(f"Error removing temp APK {apk_path}: {exc}")
 
 
 @app.route('/analyze_podfile', methods=['POST'])
