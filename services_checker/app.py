@@ -634,6 +634,13 @@ INIT_CHECK_AUTO = "sdk check"
 # does not have this SDK yet). Such a row is N/A in the sheet.
 SKIP_VALUES = {"skip", "chưa có", "chua co"}
 SKIPPED_STATUS = "NOT TEST"
+# In-play ads (Adverty, Gadsme) and audio ads (AudioMob, Odeeo): only some games
+# have them. With "Inplay + Audio" off, these rows are NOT TEST and N/A.
+INPLAY_AUDIO_ROWS = {"adverty", "gadsme", "audiomob", "odeeo"}
+
+
+def _is_inplay_audio_row(name):
+    return re.sub(r"[^a-z0-9]", "", str(name or "").lower()) in INPLAY_AUDIO_ROWS
 
 
 def _is_skip_value(value):
@@ -698,10 +705,12 @@ def _active_init_columns(name, values, auto, mapping=None):
     return active
 
 
-def dependencies_init_sdk_text(expected_text, mapping=None):
+def dependencies_init_sdk_text(expected_text, mapping=None, include_inplay_audio=True):
     """SDK Check input (Ads Network / Adapter / Native) for the rows checked from the game log."""
     lines = ["Ads Network\tAdapter\tNative"]
     for _row_id, name, values, auto in _dependency_expected_rows(expected_text):
+        if not include_inplay_audio and _is_inplay_audio_row(name):
+            continue
         # "Skip" in the sheet: not checked at all (also not from the game log).
         columns = _active_init_columns(name, values, auto, mapping)
         adapter = values[0] if "adapter" in columns else ""
@@ -850,7 +859,7 @@ def combine_dependency_status(file_status, init):
     return init_status or ""
 
 
-def compare_dependencies_report(report, expected_text, mapping, apk=None, init=None):
+def compare_dependencies_report(report, expected_text, mapping, apk=None, init=None, include_inplay_audio=True):
     """One result per expected row (sheet row), with a check per filled column.
 
     Sources: Gradle libraries ("group:artifact") and local modules ("module:")
@@ -865,6 +874,12 @@ def compare_dependencies_report(report, expected_text, mapping, apk=None, init=N
     for row_id, name, values, auto in _dependency_expected_rows(expected_text):
         checks = []
         if str(auto or "").strip().casefold() in NOT_CHECKED_AUTO:
+            continue
+        if not include_inplay_audio and _is_inplay_audio_row(name):
+            # The game has no in-play / audio ads: NOT TEST, every other column N/A, no comment.
+            results.append({"id": row_id, "name": name, "file_status": SKIPPED_STATUS, "init": None,
+                            "status": SKIPPED_STATUS, "checks": [], "excluded": True,
+                            "values": {"Adapter": "N/A", "Native": "N/A", "Unity_plugin": "N/A"}})
             continue
         if _is_permission_row(name) and not any(values):
             if apk is not None:
@@ -1455,6 +1470,12 @@ HTML_TEMPLATE = """
                         </label>
                     </div>
                     <div class="mb-4">
+                        <label class="inline-flex items-center gap-2 text-sm text-gray-700">
+                            <input type="checkbox" name="include_inplay_audio" id="dependencies_include_inplay_audio" value="1" checked>
+                            Game has Inplay ads + Audio ads (Adverty, Gadsme, AudioMob, Odeeo) - untick for a game without them: these rows become NOT TEST, other columns N/A
+                        </label>
+                    </div>
+                    <div class="mb-4">
                         <label for="dependencies_expected_versions" class="block text-sm font-medium text-gray-700 mb-1">Expected rows (sheet columns ID, Ads Network, Adapter, Native, Unity_plugin - separated by tabs; permission rows need the APK):</label>
                         <textarea id="dependencies_expected_versions" name="expected_versions" class="textarea" rows="6" placeholder="ID&#9;Ads Network&#9;Adapter&#9;Native&#9;Unity_plugin&#10;1&#9;IronSource&#9;9.8.0&#9;9.8.0&#10;50&#9;Voodoo - MAX&#9;4.31.0.1&#10;74&#9;Firebase Remote Config&#9;&#9;24.0.1&#9;14.2.0"></textarea>
                     </div>
@@ -1593,6 +1614,7 @@ HTML_TEMPLATE = """
         const dependenciesRestartLogButton = document.getElementById('dependencies-restart-log');
         const dependenciesFinishLogButton = document.getElementById('dependencies-finish-log');
         let dependenciesExpectedText = '';
+        let dependenciesIncludeInplayAudio = true;
         let dependenciesLogTimer = null;
         let lastDependenciesResult = null;
 
@@ -2021,6 +2043,7 @@ HTML_TEMPLATE = """
             if (!lastDependenciesResult || !lastDependenciesResult.sdk_log) return;
             const formData = new FormData();
             formData.append('expected_versions', dependenciesExpectedText);
+            if (dependenciesIncludeInplayAudio) formData.append('include_inplay_audio', '1');
             if (clear) formData.append('clear', '1');
             try {
                 const response = await fetch('/dependencies_log/results', { method: 'POST', body: formData });
@@ -2029,7 +2052,7 @@ HTML_TEMPLATE = """
                 const updated = new Map((data.rows || []).map(row => [row.id + '|' + row.name, row.init]));
                 lastDependenciesResult.results = (lastDependenciesResult.results || []).map(row => {
                     const key = row.id + '|' + row.name;
-                    if (!updated.has(key) || row.init_finished || row.skipped) return row;
+                    if (!updated.has(key) || row.init_finished || row.skipped || row.excluded) return row;
                     const init = updated.get(key);
                     return Object.assign({}, row, { init, status: combineDependencyStatus(row.file_status, init) });
                 });
@@ -2134,7 +2157,7 @@ HTML_TEMPLATE = """
                     return `<tr data-status="${escapeHtml(row.status)}">` +
                         `<td>${escapeHtml(row.id)}</td><td>${escapeHtml(row.name)}</td>` +
                         columnCell(row, 'Adapter') + columnCell(row, 'Native') + columnCell(row, 'Unity_plugin') +
-                        `<td class="text-xs text-gray-500">${escapeHtml(sources.join(' + '))}</td>` +
+                        `<td class="text-xs text-gray-500">${row.excluded ? 'N/A' : escapeHtml(sources.join(' + '))}</td>` +
                         (row.init ? `<td class="${dependencyStatusClass(row.init.status)}" title="${escapeHtml(initTitle)}">${escapeHtml(row.init.status)}</td>` : '<td class="status-info" title="Not an SDK Check row: no init check">N/A</td>') +
                         `<td class="${dependencyStatusClass(row.status)}">${escapeHtml(row.status)}</td>` +
                         `<td class="dep-comment">${escapeHtml(dependencyComment(row))}</td></tr>`;
@@ -2213,6 +2236,7 @@ HTML_TEMPLATE = """
                     if (data.success) {
                         lastDependenciesResult = data;
                         dependenciesExpectedText = String(formData.get('expected_versions') || '');
+                        dependenciesIncludeInplayAudio = formData.get('include_inplay_audio') === '1';
                         renderDependenciesResults();
                         scheduleDependenciesLogPolling();
                         dependenciesResultsSection.classList.remove('hidden');
@@ -3476,10 +3500,13 @@ def dependencies_log_results():
     """Live refresh of the Init status of the "SDK Check" rows."""
     expected_text = request.form.get('expected_versions', '')
     clear = request.form.get('clear', '') in {'1', 'true'}
+    include_inplay_audio = request.form.get('include_inplay_audio', '') in {'1', 'true', 'on'}
     mapping = _load_dependencies_lib_mapping()
-    init = fetch_dependencies_init(dependencies_init_sdk_text(expected_text, mapping), clear=clear)
+    init = fetch_dependencies_init(dependencies_init_sdk_text(expected_text, mapping, include_inplay_audio), clear=clear)
     rows = []
     for row_id, name, values, auto in _dependency_expected_rows(expected_text):
+        if not include_inplay_audio and _is_inplay_audio_row(name):
+            continue
         if _active_init_columns(name, values, auto, mapping):
             rows.append({'id': row_id, 'name': name, 'init': _dependency_init(name, init)})
     return jsonify({'success': True, 'rows': rows, 'sdk_log': _dependencies_init_summary(init)})
@@ -3516,9 +3543,13 @@ def analyze_dependencies():
             )
             apk_file.save(apk_path)
             apk = collect_apk_check_data(apk_path)
+        include_inplay_audio = request.form.get('include_inplay_audio', '') in {'1', 'true', 'on'}
         mapping = _load_dependencies_lib_mapping()
-        init = fetch_dependencies_init(dependencies_init_sdk_text(expected_text, mapping)) if use_sdk_log else None
-        results = compare_dependencies_report(report, expected_text, mapping, apk, init)
+        init = (
+            fetch_dependencies_init(dependencies_init_sdk_text(expected_text, mapping, include_inplay_audio))
+            if use_sdk_log else None
+        )
+        results = compare_dependencies_report(report, expected_text, mapping, apk, init, include_inplay_audio)
         return jsonify({
             'success': True,
             'filename': dependencies_file.filename if has_report else '',
