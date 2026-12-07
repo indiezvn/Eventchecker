@@ -56,7 +56,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 5
+RELEASE_SOURCE_BUILD = 6
 
 
 def _update_code(series, build):
@@ -7082,30 +7082,6 @@ def test_dependencies_check_report_and_presets() -> None:
         _assert_equal([(row["status"], row["init"]) for row in skip_row], [("NOT TEST", None)],
                       "an SDK Check row with Skip is NOT TEST, never CHECKING / empty")
         _assert_equal(skip_row[0]["values"]["Adapter"], "Skip", "the table must show the sheet value Skip")
-        # Game without in-play / audio ads: Adverty, Gadsme, AudioMob, Odeeo -> NOT TEST, N/A, no comment.
-        ia_expected = "\n".join([
-            "56\tAdverty\t5.3.0\t\t\tSDK Check", "57\tGadsme\t1.13.0\t\t\tSDK Check",
-            "58\tAudioMob\t10.2.3\t\t\tSDK Check", "59\tOdeeo\t3.10.0\t\t\tGradle",
-            "60\tAdjust\t\t5.8.0\t\tSDK Check",
-        ])
-        ia_mapping = {"Odeeo": {"adapter": "io.odeeo:odeeo-sdk"}, "Adjust": {"native": "com.adjust.sdk:adjust-android"}}
-        _assert_equal(module.dependencies_init_sdk_text(ia_expected, ia_mapping, include_inplay_audio=False),
-                      "Ads Network\tAdapter\tNative\nAdjust\t\t5.8.0",
-                      "without Inplay + Audio only the other rows go to the game log check")
-        ia_rows = {row["name"]: row for row in module.compare_dependencies_report(
-            {"found": {"com.adjust.sdk:adjust-android": ["5.8.0"]}, "modules": []},
-            ia_expected, ia_mapping, None, {"networks": {}}, include_inplay_audio=False)}
-        for ia_name in ("Adverty", "Gadsme", "AudioMob", "Odeeo"):
-            ia_row = ia_rows[ia_name]
-            _assert_equal((ia_row["status"], ia_row["init"], ia_row["checks"], ia_row["values"]["Adapter"]),
-                          ("NOT TEST", None, [], "N/A"), f"{ia_name} must be NOT TEST / N/A without Inplay + Audio")
-        _assert_equal(ia_rows["Adjust"]["init"]["status"], "CHECKING", "other rows still run normally")
-        with_ia = {row["name"]: row["status"] for row in module.compare_dependencies_report(
-            {"found": {"io.odeeo:odeeo-sdk": ["3.10.0"]}, "modules": []}, ia_expected, ia_mapping, None, {"networks": {}})}
-        _assert_equal((with_ia["Odeeo"], with_ia["Adverty"]), ("PASSED", "CHECKING"),
-                      "with Inplay + Audio ticked the four rows run as usual")
-        _assert('name="include_inplay_audio"' in service_source and "row.excluded" in service_source,
-                "the Inplay + Audio checkbox must reach the check and the live refresh")
         not_yet = "\n".join(["59\tAdverty\tChưa có\t\t\tSDK Check", "61\tOdeeo\tchưa  có\t\t\tGradle"])
         _assert_equal(module.dependencies_init_sdk_text(not_yet), "", "Chưa có must not be sent to the game log check")
         not_yet_rows = module.compare_dependencies_report(
@@ -7119,15 +7095,11 @@ def test_dependencies_check_report_and_presets() -> None:
                                                                   "active": True, "paused": False, "error": ""}
         try:
             live = live_client.post("/dependencies_log/results", data={
-                "expected_versions": skip_init + "\n59\tAdverty\t5.3.0\t\t\tSDK Check",
-                "include_inplay_audio": "1"}).get_json()
-            live_without = live_client.post("/dependencies_log/results", data={
                 "expected_versions": skip_init + "\n59\tAdverty\t5.3.0\t\t\tSDK Check"}).get_json()
         finally:
             module.fetch_dependencies_init = original_fetch
         _assert_equal([row["name"] for row in live["rows"]], ["Adverty"],
                       "the live refresh must not bring a Skip row back to CHECKING")
-        _assert_equal(live_without["rows"], [], "without Inplay + Audio the live refresh skips Adverty")
         _assert("row.init_finished || row.skipped" in service_source, "the page must not refresh skipped rows")
         _assert("const order = data.expected_rows || rows;" in service_source,
                 "Copy must follow the preset (sheet) row order")
