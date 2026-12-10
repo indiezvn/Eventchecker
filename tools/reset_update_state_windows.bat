@@ -6,11 +6,11 @@ rem Use this only while Event Inspector is fully closed.
 
 set "APP_SUPPORT_DIR=%LOCALAPPDATA%\EventInspector"
 set "MANIFEST_URL=https://raw.githubusercontent.com/indiezvn/Eventchecker/main/Updates_2_5/remote_manifest.json"
-set "TARGET_VERSION=2026-12-10-1-2.6.0-206006"
+set "TARGET_VERSION=2026-12-10-2-2.6.0-206007"
 set "UPDATES_DIR_V250=%APP_SUPPORT_DIR%\updates_v250"
 
 echo Event Inspector update reset (Windows)
-echo Target release: v2.6.0 (6)
+echo Target release: v2.6.0 (7)
 echo Target folder: %APP_SUPPORT_DIR%
 echo.
 echo Make sure Event Inspector is fully closed before continuing.
