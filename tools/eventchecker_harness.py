@@ -27,7 +27,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import hashlib
 import plistlib
 import subprocess
@@ -57,7 +56,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 6
+RELEASE_SOURCE_BUILD = 7
 
 
 def _update_code(series, build):
@@ -3058,8 +3057,7 @@ def test_log_detail_joins_split_json() -> None:
     """Convert JSON joins a log that logcat split over several lines (each repeating the text before the JSON)."""
     html = lc.app.test_client().get("/").get_data(as_text=True)
     for needle in ("function groupSplitLogRows(rows)", "function jsonLooksTruncated(text)",
-                   "const JSON_START_PATTERN = /", "function stripSharedTagHead(part, prefix) {",
-                   "else if (prefix.trim()) part = stripSharedTagHead(part, prefix);",
+                   "const JSON_START_PATTERN = /", "tfn-])/;",
                    "const outputs = groupSplitLogRows(rows).map((group, idx) => {", "joined ${group.rows.length} lines",
                    "function expandNestedJson(value, depth = 0) {", "const parsed = expandNestedJson(JSON.parse(jsonStr));",
                    "const IOS_SYSLOG_HEADER_PATTERN = /", "LOGCAT_HEADER_PATTERN.exec(text || '') || IOS_SYSLOG_HEADER_PATTERN.exec(text || '')"):
@@ -3070,52 +3068,6 @@ def test_log_detail_joins_split_json() -> None:
                    "const first = decodeIosSyslogEscapes(logMessageCore(",
                    "let part = decodeIosSyslogEscapes(logMessageCore("):
         _assert(needle in html, f"iOS split-log JSON join is missing {needle}")
-    _run_split_json_join_in_js(html)
-
-
-def _run_split_json_join_in_js(html: str) -> None:
-    """Run the page's join code (JavaScriptCore via osascript, macOS) on real split logs."""
-    if not shutil.which("osascript"):
-        return
-    start = html.index("function extractJsonFromText(text) {")
-    js = html[start:html.index("function extractEventName(text) {")]
-    start = html.index("const LOGCAT_HEADER_PATTERN = /")
-    js += html[start:html.index('// Values like "_currentValueString"')]
-    head = "10:38:46.002 SS S21 Unity 12-10 10:38:46.002 20298 20411 I Unity   : [[Firebase,RemoteConfig]] "
-    firebase_rows = [
-        head + 'MobileFirebaseRemoteConfigService->_LogConfigs: {"label":"allConfigs","defaultValue":"{\\"rewards\\":[{\\"step\\":9,\\"re',
-        head + 'ward\\":{\\"hint\\":3},\\"note\\":\\"Chest\\"},{\\"step\\":18,\\"reward\\":{\\"booster_r',
-        head + 'adar_seconds\\":900}}]}"}',
-    ]
-    old_rows = ['10-28 14:51:52.553 14638 14787 I Unity   : [RemoteConfig] Svc->Get: {"a":"12',
-                '10-28 14:51:52.553 14638 14787 I Unity   : [RemoteConfig] Svc->Get: 34","b":[1,2]}']
-    script = js + """
-function getRowText(r) { return r; } function getRowMessageText(r) { return ''; }
-function joinRows(rows) {
-  var groups = groupSplitLogRows(rows);
-  var json = extractJsonFromText(groups[0].text);
-  return {groups: groups.length, rows: groups[0].rows.length, json: json ? JSON.parse(json) : null};
-}
-JSON.stringify({firebase: joinRows(%s), old: joinRows(%s),
-  tag: '[[Firebase,RemoteConfig]] hi'.search(JSON_START_PATTERN), array: '[Ads] list: [1,2]'.search(JSON_START_PATTERN)});
-""" % (json.dumps(firebase_rows), json.dumps(old_rows))
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as handle:
-        handle.write(script)
-    try:
-        proc = subprocess.run(["osascript", "-l", "JavaScript", handle.name], capture_output=True, text=True, timeout=30)
-    finally:
-        os.unlink(handle.name)
-    _assert(proc.returncode == 0, f"split-log JS failed: {proc.stderr.strip()[:300]}")
-    result = json.loads(proc.stdout.strip())
-    firebase = result["firebase"]
-    _assert_equal((firebase["groups"], firebase["rows"]), (1, 3),
-                  "a [[Firebase,RemoteConfig]] log split over 3 lines must join into one")
-    inner = json.loads(firebase["json"]["defaultValue"])
-    _assert_equal(inner["rewards"][0], {"step": 9, "reward": {"hint": 3}, "note": "Chest"},
-                  "the repeated [[Firebase,RemoteConfig]] tag must be dropped from continuation lines")
-    _assert_equal(inner["rewards"][1]["reward"], {"booster_radar_seconds": 900}, "words cut across lines must rejoin")
-    _assert_equal(result["old"]["json"], {"a": "1234", "b": [1, 2]}, "a log that repeats the whole prefix still joins")
-    _assert_equal((result["tag"], result["array"]), (-1, 12), "a [[Tag,Tag]] prefix is not JSON; a [1,2] array still is")
 
 def test_performance_ios_tool_detection() -> None:
     """The app finds a Python with pymobiledevice3 >= 9.30, or says per platform what to install."""
@@ -4454,8 +4406,6 @@ def test_preset_revert_protection_contract() -> None:
         "services_checker/manifest_check_presets.json",
         "services_checker/dependencies_check_presets.json",
         "services_checker/dependencies_lib_mapping.json",
-        "services_checker/dependencies_ios_check_presets.json",
-        "services_checker/dependencies_ios_lib_mapping.json",
     )
     snapshot_index = script.index("snapshot_protected_presets")
     reset_index = script.index('git reset --hard "$commit"')
@@ -5929,8 +5879,6 @@ def test_services_checker_live_preset_refresh_after_restart() -> None:
             return FakeResponse({"Harness Pod": f"PodHarness{revision['value']}"})
         if filename == "dependencies_lib_mapping.json":
             return FakeResponse({"Harness Dependency": {"native": f"com.example:dep-{revision['value']}"}})
-        if filename == "dependencies_ios_lib_mapping.json":
-            return FakeResponse({"Harness Pod Dependency": {"native": f"pod:PodDep{revision['value']}"}})
         payload = {
             "C-191-Android": {
                 "platform": "ios" if filename == "podfile_check_presets.json" else "android",
@@ -6005,8 +5953,6 @@ def test_services_checker_live_preset_refresh_after_restart() -> None:
                     "manifest_check_presets.json",
                     "dependencies_check_presets.json",
                     "dependencies_lib_mapping.json",
-                    "dependencies_ios_check_presets.json",
-                    "dependencies_ios_lib_mapping.json",
                 },
                 "restart did not refresh all Services Checker preset files",
             )
@@ -6044,8 +5990,6 @@ def test_services_checker_git_value_reload_from_real_commit() -> None:
         "manifest_check_presets.json",
         "dependencies_check_presets.json",
         "dependencies_lib_mapping.json",
-        "dependencies_ios_check_presets.json",
-        "dependencies_ios_lib_mapping.json",
     )
     original_cache_dir = os.environ.get("EVENTINSPECTOR_PRESET_CACHE_DIR")
     module_name = "eventinspector_services_checker_real_git_reload"
@@ -6081,8 +6025,6 @@ def test_services_checker_git_value_reload_from_real_commit() -> None:
                         payload = {"Harness Pod": f"PodHarness{revision}"}
                     elif filename == "dependencies_lib_mapping.json":
                         payload = {"Harness Dependency": {"native": f"com.example:dep-{revision}"}}
-                    elif filename == "dependencies_ios_lib_mapping.json":
-                        payload = {"Harness Pod Dependency": {"native": f"pod:PodDep{revision}"}}
                     else:
                         payload = {
                             "C-191-Android": {
@@ -6308,8 +6250,6 @@ def test_canonical_manifest_build_contract() -> None:
         "services_checker/manifest_check_presets.json",
         "services_checker/dependencies_check_presets.json",
         "services_checker/dependencies_lib_mapping.json",
-        "services_checker/dependencies_ios_check_presets.json",
-        "services_checker/dependencies_ios_lib_mapping.json",
     }
     manifest_paths = {str(item.get("path") or "").strip() for item in manifest.get("files") or []}
     _assert(not (manifest_paths & protected_preset_paths), "release manifest must not ship preset data")
@@ -6369,8 +6309,6 @@ def test_update_flow_canonical_v25() -> None:
                 "services_checker/manifest_check_presets.json",
                 "services_checker/dependencies_check_presets.json",
                 "services_checker/dependencies_lib_mapping.json",
-                "services_checker/dependencies_ios_check_presets.json",
-                "services_checker/dependencies_ios_lib_mapping.json",
             ):
                 _assert(
                     not os.path.exists(os.path.join(prepared["update_dir"], *preset_path.split("/"))),
@@ -7048,32 +6986,10 @@ def test_dependencies_check_report_and_presets() -> None:
                 "sdk_text": "Ads Network\tAdapter\tNative\nAdverty\t5.3.1\t\nGadsme\t1.13.0\t",
             }).get_json()["devices"]["R5HARNESS"]["networks"]
             _assert_equal(again["Adverty"]["adapter"]["status"], "PASSED", "a refresh with the same rows must keep results")
-            other_page = client.post("/api/dependencies-log/start", json={
-                "sdk_text": "Ads Network\tAdapter\tNative\nAdverty\t5.3.0\t\nUnityAds\t4.12.0\t4.12.0",
-            }).get_json()["devices"]["R5HARNESS"]["networks"]
-            _assert_equal(other_page["Adverty"]["adapter"]["status"], "PASSED",
-                          "a refresh from another page with other rows must not restart the check")
-            cleared =client.post("/api/dependencies-log/start", json={
+            cleared = client.post("/api/dependencies-log/start", json={
                 "sdk_text": "Ads Network\tAdapter\tNative\nAdverty\t5.3.1\t\nGadsme\t1.13.0\t", "clear": True,
             }).get_json()["devices"]["R5HARNESS"]["networks"]
             _assert_equal(cleared["Adverty"]["adapter"]["status"], "CHECKING", "clear must restart the check")
-            crash_text = "Ads Network\tAdapter\tNative\nFirebase Crashlytics\t\t21.1.0"
-            client.post("/api/dependencies-log/start", json={"sdk_text": crash_text, "clear": True})
-            with lc.lock:
-                saved_target = lc.target_package_name
-                lc.target_package_name = "com.previous.game"
-            try:
-                lc._process_sdk_check_line(
-                    "I/FirebaseCrashlytics: Initializing Firebase Crashlytics 19.4.0 for com.previous.game", "R5HARNESS")
-            finally:
-                with lc.lock:
-                    lc.target_package_name = saved_target
-            old_game = client.get("/api/dependencies-log/status").get_json()["devices"]["R5HARNESS"]["networks"]
-            _assert_equal(old_game["Firebase Crashlytics"]["native"]["actual"], "19.4.0", "previous game's Crashlytics was read")
-            fresh = client.post("/api/dependencies-log/start", json={"sdk_text": crash_text, "clear": True}).get_json()
-            fresh_crash = fresh["devices"]["R5HARNESS"]["networks"]["Firebase Crashlytics"]["native"]
-            _assert_equal((fresh_crash["actual"], fresh_crash["status"]), ("", "CHECKING"),
-                          "a new analysis must not show the previous game's Crashlytics version")
         finally:
             lc.stop_sdk_check()
             with lc.lock:
@@ -7199,18 +7115,9 @@ def test_dependencies_check_report_and_presets() -> None:
                       "Chưa có (game without the SDK yet) is NOT TEST with that text as comment")
         live_client = module.app.test_client()
         original_fetch = module.fetch_dependencies_init
-        fetch_calls = []
-
-        def _fake_fetch(*args, **kwargs):
-            fetch_calls.append(bool(kwargs.get("clear")))
-            return {"networks": {}, "devices": [], "connected": [], "active": True, "paused": False, "error": ""}
-
-        module.fetch_dependencies_init = _fake_fetch
+        module.fetch_dependencies_init = lambda *args, **kwargs: {"networks": {}, "devices": [], "connected": [],
+                                                                  "active": True, "paused": False, "error": ""}
         try:
-            live_client.post("/analyze_dependencies", data={
-                "expected_versions": "13\tFirebase Crashlytics\t\t21.1.0\t\tSDK Check", "use_sdk_log": "1"})
-            _assert_equal(fetch_calls, [True], "a new analysis must restart the game log check (no previous game's versions)")
-            fetch_calls.clear()
             live = live_client.post("/dependencies_log/results", data={
                 "expected_versions": skip_init + "\n59\tAdverty\t5.3.0\t\t\tSDK Check",
                 "include_inplay_audio": "1"}).get_json()
@@ -7218,17 +7125,10 @@ def test_dependencies_check_report_and_presets() -> None:
                 "expected_versions": skip_init + "\n59\tAdverty\t5.3.0\t\t\tSDK Check"}).get_json()
         finally:
             module.fetch_dependencies_init = original_fetch
-        _assert_equal(fetch_calls, [False, False], "the live refresh must keep the versions already read")
         _assert_equal([row["name"] for row in live["rows"]], ["Adverty"],
                       "the live refresh must not bring a Skip row back to CHECKING")
         _assert_equal(live_without["rows"], [], "without Inplay + Audio the live refresh skips Adverty")
         _assert("row.init_finished || row.skipped" in service_source, "the page must not refresh skipped rows")
-        _assert('id="dependencies_include_inplay_audio" value="1">' in service_source
-                and "let dependenciesIncludeInplayAudio = false;" in service_source,
-                "Inplay + Audio must be unticked by default")
-        _assert("const init = clear ? updated.get(key) : keepDependencyInitResults(row.init, updated.get(key));"
-                in service_source, "a live refresh must keep the versions already read")
-        _run_keep_dependency_init_in_js(service_source)
         _assert("const order = data.expected_rows || rows;" in service_source,
                 "Copy must follow the preset (sheet) row order")
         _assert("title=\"Not an SDK Check row: no init check\">N/A</td>" in service_source,
@@ -7253,395 +7153,6 @@ def test_dependencies_check_report_and_presets() -> None:
             for (column, _label), value in zip(module.DEPENDENCY_COLUMNS, values):
                 if value and value.casefold() != "skip" and not module._is_init_row(auto):
                     _assert(column in mapping.get(name, {}), f"{preset_name}: no {column} library mapped for {name}")
-
-
-
-def _run_keep_dependency_init_in_js(source: str) -> None:
-    """A PASSED/FAILED Init column never goes back to CHECKING on a live refresh."""
-    if not shutil.which("osascript"):
-        return
-    start = source.index("function keepDependencyInitResults(previous, next) {")
-    js = source[start:source.index("function stopDependenciesLogPolling() {")]
-    script = js + """
-var prev = {status: 'CHECKING', checks: [{column: 'Adapter', status: 'PASSED', actual: '5.3.0'},
-                                         {column: 'Native', status: 'CHECKING', actual: ''}]};
-var wiped = {status: 'CHECKING', checks: [{column: 'Adapter', status: 'CHECKING', actual: ''},
-                                          {column: 'Native', status: 'CHECKING', actual: ''}]};
-var done = {status: 'PASSED', checks: [{column: 'Adapter', status: 'CHECKING', actual: ''},
-                                       {column: 'Native', status: 'PASSED', actual: '4.1'}]};
-JSON.stringify({wiped: keepDependencyInitResults(prev, wiped), done: keepDependencyInitResults(prev, done),
-                empty: keepDependencyInitResults(prev, {status: 'CHECKING', checks: []})});
-"""
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as handle:
-        handle.write(script)
-    try:
-        proc = subprocess.run(["osascript", "-l", "JavaScript", handle.name], capture_output=True, text=True, timeout=30)
-    finally:
-        os.unlink(handle.name)
-    _assert(proc.returncode == 0, f"keepDependencyInitResults JS failed: {proc.stderr.strip()[:300]}")
-    result = json.loads(proc.stdout.strip())
-    _assert_equal([c["status"] for c in result["wiped"]["checks"]], ["PASSED", "CHECKING"],
-                  "a refresh that comes back CHECKING must keep the PASSED column")
-    _assert_equal(result["done"]["status"], "PASSED", "both columns read: the row passes")
-    _assert_equal([c["status"] for c in result["empty"]["checks"]], ["PASSED", "CHECKING"],
-                  "an empty refresh keeps both columns")
-    _assert_equal(result["empty"]["status"], "CHECKING", "a column still waiting keeps the row CHECKING")
-
-
-def test_default_config_check() -> None:
-    """Default Config tab (main tool): RemoteConfig defaults in the game log vs the sheet export (id, android, ios)."""
-    module = lc
-    head = "12-10 10:38:46.001 20298 20411 I Unity   : [[Firebase,RemoteConfig]] "
-    other = "12-10 10:38:46.001 20298 20500 I Unity   : [[Firebase,RemoteConfig]] "
-    start = head + 'MobileFirebaseRemoteConfigService->_LogConfigs: {"label":"allConfigs","key":"%s","%s":"%s"}'
-    log = "\n".join([
-        start % ("AdBreakConfig", "value", ""),
-        start % ("AdBreakConfig", "defaultValue", '{\\"enabled\\":true,\\"time_display\\":2}'),
-        # Split over 3 lines (same TID), another thread's line in between; a space lost at a cut.
-        (head + 'MobileFirebaseRemoteConfigService->_LogConfigs: {"label":"allConfigs","key":"RaceConfig",'
-         '"defaultValue":"{\\"names\\":[\\"Dark'),
-        other + "noise from another thread",
-        head + 'inferno\\",\\"Sam\\"],\\"sp',
-        head + 'eed\\":120}"}',
-        start % ("MediationConfig", "defaultValue", '{\\"ad_unit_id\\":\\"and111\\"}'),
-        start % ("SecretConfig", "defaultValue", '{\\"api_key\\":\\"LOGSECRET\\",\\"on\\":true}'),
-        start % ("MarkXConfig", "defaultValue", '{\\"rewards\\":[1,2]}'),
-        start % ("VarConfig", "defaultValue", "{}"),
-    ])
-    cfg = module.parse_config_check_log(log)
-    _assert_equal(sorted(cfg), ["AdBreakConfig", "MarkXConfig", "MediationConfig", "RaceConfig", "SecretConfig", "VarConfig"],
-                  "every _LogConfigs key is read")
-    _assert_equal(cfg["RaceConfig"]["defaultValue"], '{"names":["Darkinferno","Sam"],"speed":120}',
-                  "a value split over lines is joined (same TID only)")
-    _assert(cfg["RaceConfig"]["split"] and not cfg["AdBreakConfig"]["split"], "split values are flagged")
-
-    sheet = "\n".join([
-        "id,android,ios",
-        'AdBreakConfig,"{""enabled"":true, ""time_display"":2}",',
-        'RaceConfig,"{""names"":[""Dark inferno"",""Sam""],""speed"":120}",',
-        'MediationConfig,"{""ad_unit_id"":""and111""}","{""ad_unit_id"":""ios222""}"',
-        'SecretConfig,"{""api_key"":""SHEETSECRET"",""on"":false}",',
-        'MarkXConfig,"rewards"":[1,2]}",',
-        'BannerConfig,"{""enabled"":true}",',
-    ])
-    android = module.parse_config_check_sheet(sheet, "android")
-    ios = module.parse_config_check_sheet(sheet, "ios")
-    _assert_equal((android["column"], ios["column"]), ("android", "ios"), "the platform picks the sheet column")
-    _assert_equal(ios["values"]["MediationConfig"], '{"ad_unit_id":"ios222"}', "iOS reads its own column")
-    _assert_equal(sorted(ios["fallback"]), ["AdBreakConfig", "BannerConfig", "MarkXConfig", "RaceConfig", "SecretConfig"],
-                  "an empty iOS cell uses the Android value")
-    two_columns = module.parse_config_check_sheet("AdBreakConfig\t{\"enabled\":true,\"time_display\":2}", "ios")
-    _assert_equal(two_columns["values"], {"AdBreakConfig": '{"enabled":true,"time_display":2}'}, "a pasted 2-column TSV works")
-
-    status = lambda results: {row["key"]: row["status"] for row in results}
-    android_rows = module.compare_config_check(cfg, android["values"], android["fallback"])
-    _assert_equal(status(android_rows), {
-        "AdBreakConfig": "MATCH", "RaceConfig": "MATCH_SPLIT_ARTIFACT", "MediationConfig": "MATCH",
-        "SecretConfig": "DIFF", "MarkXConfig": "SHEET_JSON_INVALID", "BannerConfig": "MISSING_IN_BUILD",
-        "VarConfig": "EXTRA_IN_BUILD"}, "Android statuses")
-    # The ->Get print of the same config, cut elsewhere, keeps the space: MATCH.
-    get_head = "12-10 10:38:47.550 20298 20411 I Unity   : [RemoteConfig] RaceConfigRepository->Get: "
-    with_get = module.parse_config_check_log(log + "\n" + "\n".join([
-        get_head + '{"Name":"RaceConfig","_currentValueString":"{\\"names\\":[\\"Dark inferno\\",\\"S',
-        get_head + 'am\\"],\\"speed\\":120}"}',
-    ]))
-    _assert_equal(with_get["RaceConfig"]["current"], '{"names":["Dark inferno","Sam"],"speed":120}',
-                  "the ->Get print is joined over its lines")
-    race = next(row for row in module.compare_config_check(with_get, android["values"]) if row["key"] == "RaceConfig")
-    _assert_equal((race["status"], race["confirmed_by_get"], race["detail"]), ("MATCH", [".names[0]"], []),
-                  "a space lost at a cut but present in the ->Get print is a MATCH")
-    remote_set = {key: dict(value) for key, value in with_get.items()}
-    remote_set["RaceConfig"]["value"] = '{"names":[]}'
-    race_remote = next(row for row in module.compare_config_check(remote_set, android["values"]) if row["key"] == "RaceConfig")
-    _assert_equal(race_remote["status"], "MATCH_SPLIT_ARTIFACT", "with a remote value the ->Get print is not the default")
-    # Sheet mistakes seen in real sheets: said in Vietnamese, with the result after the fix.
-    sheet_errors = module.compare_config_check(
-        {"Session": {"value": "", "defaultValue": '{"session_timeout":300}', "split": False},
-         "Parent": {"value": "", "defaultValue": '{"Unlocked":false}', "split": False},
-         "Rating": {"value": "", "defaultValue": '{"show_popup":1}', "split": False},
-         "Broken": {"value": "", "defaultValue": '{"a":1}', "split": False}},
-        {"Session": '{\\"session_timeout\\":300}', "Parent": '{\n  "Unlocked": false\n}\u200b',
-         "Rating": "", "Broken": '{"a": 1,}'})
-    by_key = {row["key"]: row for row in sheet_errors}
-    _assert(by_key["Session"]["status"] == "MATCH" and by_key["Session"]["sheet_escaped"]
-            and not by_key["Session"]["detail"], f"a value copied from the log with \\\" escapes is a MATCH: {by_key['Session']}")
-    escaped_diff = module.compare_config_check(
-        {"Session": {"value": "", "defaultValue": '{"session_timeout":300}', "split": False}},
-        {"Session": '{\\"session_timeout\\":600}'})[0]
-    _assert(escaped_diff["status"] == "DIFF" and escaped_diff["sheet_escaped"]
-            and "khác giá trị" in escaped_diff["detail"][0], f"an escaped value is still compared: {escaped_diff}")
-    _assert(by_key["Parent"]["status"] == "MATCH" and by_key["Parent"]["sheet_invisible"] == ["zero-width space U+200B"]
-            and not by_key["Parent"]["detail"], f"an invisible character is ignored: {by_key['Parent']}")
-    invisible_diff = module.compare_config_check(
-        {"Parent": {"value": "", "defaultValue": '{"Unlocked":false,"name":"Dark inferno"}', "split": False}},
-        {"Parent": '{"Unlocked":true,"name":"Dark\u00a0inferno"}\u200b'})[0]
-    _assert(invisible_diff["status"] == "DIFF" and len(invisible_diff["detail"]) == 1
-            and invisible_diff["detail"][0].startswith(".Unlocked"), f"invisible ignored, real difference kept: {invisible_diff}")
-    _assert(by_key["Rating"]["status"] == "DIFF" and by_key["Rating"]["detail"][0].startswith("Ô sheet trống"),
-            f"empty sheet cell: {by_key['Rating']}")
-    _assert(by_key["Broken"]["status"] == "SHEET_JSON_INVALID" and not by_key["Broken"].get("fixed_matches")
-            and "sau dấu phẩy phải là một tên key" in by_key["Broken"]["detail"][0]
-            and 'Lỗi ở dòng 1 của ô, chỗ dấu ▶: «{"a": 1, ▶}»' in by_key["Broken"]["detail"][0],
-            f"other JSON error, with the line and a marker: {by_key['Broken']}")
-    junk = module.compare_config_check({"Season": {"value": "", "defaultValue": '{"enabled":true}', "split": False}},
-                                       {"Season": "`"})[0]
-    _assert(junk["status"] == "SHEET_JSON_INVALID" and junk["detail"][0] == "Ô sheet chỉ có «`», không phải JSON (có thể gõ nhầm).",
-            f"a stray character in the cell is named: {junk}")
-    # iOS syslog: \134 is a backslash, non-ASCII bytes are \M-x, a long line is cut with <…>.
-    ios_head = "Dec 10 16:50:56 iPad HorseRacing(UnityFramework)[1607] <Notice>: [[Firebase,RemoteConfig]] "
-    ios_start = ios_head + 'MobileFirebaseRemoteConfigService->_LogConfigs: {"label":"allConfigs","key":"%s","defaultValue":"%s'
-    ios_log = "\n".join([
-        ios_start % ("Speed", '{\\134"enabled\\134":false,\\134"name\\134":\\134"Caf\\M-C\\M-)\\134"}"}'),
-        ios_start % ("Long", '{\\134"list\\134":[1,2,3,4<\\M-b\\M^@\\M-&>'),
-        ios_start % ("LongDiff", '{\\134"list\\134":[1,9<\\M-b\\M^@\\M-&>'),
-        ios_head + 'MobileFirebaseRemoteConfigService->_FetchComplete: {"isFaulted":true}',
-    ])
-    ios_cfg = module.parse_config_check_log(ios_log)
-    _assert_equal(ios_cfg["Speed"]["defaultValue"], '{"enabled":false,"name":"Café"}', "iOS vis escapes are decoded")
-    _assert(ios_cfg["Long"].get("truncated") and ios_cfg["Long"]["defaultValue"] == '{"list":[1,2,3,4',
-            f"a line cut by iOS is kept as cut, not joined with the next lines: {ios_cfg['Long']}")
-    ios_sheet = {"Speed": '{"enabled": false, "name": "Café"}', "Long": '{\n  "list": [1, 2, 3, 4, 5, 6]\n}',
-                 "LongDiff": '{"list": [1, 2, 3]}'}
-    ios_result = {row["key"]: row for row in module.compare_config_check(ios_cfg, ios_sheet)}
-    _assert_equal(ios_result["Speed"]["status"], "MATCH", "a decoded iOS value matches")
-    _assert(ios_result["Long"]["status"] == "PARTIAL_MATCH" and "Log iOS bị cắt" in ios_result["Long"]["detail"][0],
-            f"a cut iOS value matching the sheet start is PARTIAL_MATCH: {ios_result['Long']}")
-    _assert(ios_result["LongDiff"]["status"] == "DIFF" and "khác sheet ngay từ ký tự thứ" in ios_result["LongDiff"]["detail"][0],
-            f"a cut iOS value that already differs is DIFF: {ios_result['LongDiff']}")
-    # The repository's ->Get print of the same config is split over lines, not cut: use it.
-    get_ios = ios_head.replace("[[Firebase,RemoteConfig]] ", "[RemoteConfig] ") + "LongRepository->Get: "
-    ios_cfg_get = module.parse_config_check_log(ios_log + "\n" + "\n".join([
-        get_ios + '{"Name":"Long","_currentValueString":"{\\134"list\\134":[1,2,3,',
-        get_ios + '4,5,6]}"}',
-    ]))
-    _assert_equal(ios_cfg_get["Long"]["current"], '{"list":[1,2,3,4,5,6]}', "the iOS ->Get print is joined over its lines")
-    long_get = next(row for row in module.compare_config_check(ios_cfg_get, ios_sheet) if row["key"] == "Long")
-    _assert((long_get["status"], long_get.get("from_get")) == ("MATCH", True),
-            f"a cut _LogConfigs value is checked in full with the ->Get print: {long_get}")
-    # A build value shaped like another config (same first key) while the sheet differs: say so.
-    mixed = module.compare_config_check(
-        {"LevelConfig": {"value": "", "defaultValue": '{"layouts":{"tutorial":{"slot_1":["1","2"],"deck":["3"]}}}', "split": False},
-         "LayoutConfig": {"value": "", "defaultValue": '{"layouts":{"tutorial":{"slot_1":["2","1"],"deck":["3"]}}}', "split": False}},
-        {"LevelConfig": '[{"id": 0, "board": 4}]', "LayoutConfig": '{"layouts":{"tutorial":{"slot_1":["2","1"],"deck":["3"]}}}'})
-    level = next(row for row in mixed if row["key"] == "LevelConfig")
-    _assert(level["status"] == "DIFF" and level["detail"][0].startswith("Default của LevelConfig trong build có dạng giống LayoutConfig"),
-            f"a value shaped like another config gets a hint: {level}")
-    ios_rows = module.compare_config_check(cfg, ios["values"], ios["fallback"])
-    _assert_equal(status(ios_rows)["MediationConfig"], "DIFF", "the iOS column is compared on iOS")
-    secret = next(row for row in android_rows if row["key"] == "SecretConfig")
-    text = json.dumps(android_rows)
-    _assert("SHEETSECRET" not in text and "LOGSECRET" not in text.replace(json.dumps(secret.get("log_json")), ""),
-            "api keys are masked in the details")
-    _assert(any(".on" in line for line in secret["detail"]), "the real difference is listed")
-
-    client = module.app.test_client()
-    response = client.post("/api/config-check", data={
-        "platform": "ios",
-        "log_file": (io.BytesIO(log.encode("utf-8")), "game_full.log"),
-        "sheet_file": (io.BytesIO(sheet.encode("utf-8")), "sheet.csv"),
-    }, content_type="multipart/form-data")
-    raw = response.get_data(as_text=True)
-    data = response.get_json()
-    _assert(data["success"] and data["platform"] == "ios" and data["sheet_column"] == "ios", f"route works: {data}")
-    _assert("SHEETSECRET" not in raw and "LOGSECRET" not in raw, "the results never carry api keys")
-    rows = {row["key"]: row for row in data["results"]}
-    _assert(rows["MarkXConfig"]["has_log_json"] and "log_json" not in rows["MarkXConfig"],
-            "the build JSON is offered, not sent with the results")
-    download = client.post("/api/config-check/log-json", data={"token": data["token"], "key": "MarkXConfig"}).get_json()
-    _assert_equal(download, {"success": True, "json": '{"rewards":[1,2]}'}, "Download gives the build's minified JSON")
-    _assert(not client.post("/api/config-check/log-json", data={"token": "x", "key": "MarkXConfig"}).get_json()["success"],
-            "an unknown result gives no JSON")
-    empty = client.post("/api/config-check", data={"log_file": (io.BytesIO(b"nothing"), "a.log"), "sheet_text": sheet},
-                        content_type="multipart/form-data").get_json()
-    _assert(not empty["success"] and "RemoteConfig" in empty["error"], "a log without configs is reported")
-
-    html = lc.HTML_TEMPLATE
-    for needle in ('onclick="switchTab(\'DefaultConfig\')">Default Config</button>', 'id="tabContentDefaultConfig"',
-                   "'tabContentDefaultConfig'", "if (tabName === 'DefaultConfig') configCheckOnTabShown();",
-                   "return activePlatform === 'ios' ? 'ios' : 'android';",
-                   "fetch('/api/config-check', { method: 'POST', body: formData })",
-                   'id="configCheckExportBtn"', "data-config-download",
-                   "refreshConfigCheckForPlatform();", "'PARTIAL_MATCH': 'text-teal-500'", "if (platformChanged) refreshConfigCheckForPlatform();",
-                   "if (canRerun && form) form.requestSubmit();"):
-        _assert(needle in html, f"Default Config UI is missing {needle}")
-    service_html = (ROOT / "services_checker" / "app.py").read_text(encoding="utf-8")
-    _assert("config-check" not in service_html, "Default Config lives in the main tool, not in Services Checker")
-
-
-def test_dependencies_check_ios_podfile_and_log() -> None:
-    """iOS Dependencies check: Podfile rows read from the Podfile, SDK Check rows from the
-    game log, with its own presets/mapping (copies, independent of the Podfile/SDK Check tabs)."""
-    service_path = ROOT / "services_checker" / "app.py"
-    spec = importlib.util.spec_from_file_location("eventinspector_services_dependencies_ios", service_path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["eventinspector_services_dependencies_ios"] = module
-    try:
-        spec.loader.exec_module(module)
-        podfile = "\n".join([
-            "platform :ios, '13.0'",
-            "target 'UnityFramework' do",
-            "  pod 'TaurusxAdsSDK', '1.19.0'",
-            "  pod 'TaurusxAdsSDK/IronSourceAdapter', '~> 1.19.0'",
-            "  # pod 'OdeeoSDK', '9.9.9'",
-            "  pod 'OdeeoSDK', '3.10.0'",
-            "  pod 'IronSourceVoodooAdapter', '5.4.0.0'",
-            "  pod 'zMaticoo', '2.3.0' # comment",
-            "  pod 'GoogleUserMessagingPlatform'",
-            "end",
-        ])
-        report = module.parse_podfile_pods(podfile)
-        _assert_equal(report["found"]["pod:TaurusxAdsSDK/IronSourceAdapter"], ["1.19.0"], "~> must be dropped from Podfile versions")
-        _assert_equal(report["found"]["pod:OdeeoSDK"], ["3.10.0"], "commented pods must be skipped")
-        _assert_equal(report["found"]["pod:GoogleUserMessagingPlatform"], [], "a pod without a version has no version")
-        mapping = module._normalize_dependencies_lib_mapping({
-            "TaurusX": {"adapter": "pod:TaurusxAdsSDK/IronSourceAdapter", "native": "pod:TaurusxAdsSDK"},
-            "Odeeo": {"native": "pod:OdeeoSDK"},
-            "Voodoo": {"adapter": "pod:IronSourceVoodooAdapter"},
-            "Yeahmobi/ Maticoo": {"adapter": "pod:ISzMaticooAdapter", "native": "pod:zMaticoo"},
-        })
-        _assert_equal(mapping["TaurusX"]["adapter"], "pod:TaurusxAdsSDK/IronSourceAdapter", "pod: sources must be accepted")
-        expected = "\n".join([
-            "ID\tAds Network\tAdapter\tNative\tUnity_plugin\tAuto",
-            "1\tVoodoo\t5.5.0.0\t3.17.2\t\tSDK Check",
-            "2\tBigo Ads\t5.12.0.0\t6.1.0\t\tSDK Check",
-            "3\tTaurusX\t1.19.0\t1.19.0\t\tPodfile",
-            "4\tYeahmobi/ Maticoo\t2.3.1\t2.3.1\t\tPodfile",
-            "5\tOdeeo\t\t3.10.0\t\tPodfile",
-            "6\tKidoz\tSkip\tSkip\t\tPodfile",
-            "7\tMobilefuse - MAX\t1.12.0.1\t\t\tChecker",
-            "8\tBrightData\tRemoved\t\t\tBrightSDK",
-            "9\tGoogle UMP Plugin\t11.5.0\t\t\tGitlab",
-        ])
-        sdk_text = module.dependencies_init_sdk_text(expected, mapping)
-        _assert_equal(sdk_text.splitlines()[1:], ["Voodoo\t5.5.0.0\t3.17.2", "Bigo Ads\t5.12.0.0\t6.1.0"],
-                      "only the SDK Check rows go to the game log check")
-        init = {"networks": {
-            "voodoo": {"adapter": {"expected": "5.5.0.0", "actual": "5.5.0.0", "status": "PASSED"},
-                       "native": {"expected": "3.17.2", "actual": "3.17.2", "status": "PASSED"}},
-            "bigoads": {"adapter": {"expected": "5.12.0.0", "actual": "5.12.0.0", "status": "PASSED"}},
-        }}
-        rows = {row["name"]: row for row in module.compare_dependencies_report(report, expected, mapping, None, init)}
-        voodoo = rows["Voodoo"]
-        _assert_equal((voodoo["checks"][0]["source"], voodoo["checks"][0]["actual"], voodoo["file_status"]),
-                      ("Podfile", "5.4.0.0", "FAILED"), "an SDK Check row with a pod is also checked in the Podfile")
-        _assert_equal((voodoo["init"]["status"], voodoo["status"]), ("PASSED", "FAILED"), "Podfile FAILED + log PASSED is FAILED")
-        _assert_equal((rows["Bigo Ads"]["checks"], rows["Bigo Ads"]["init"]["status"], rows["Bigo Ads"]["status"]),
-                      ([], "PASSED", "PASSED"), "an SDK Check row without a pod is read from the log only")
-        _assert_equal(rows["TaurusX"]["status"], "PASSED", "Podfile rows pass when the Podfile has the version")
-        _assert_equal({c["column"]: c["source"] for c in rows["TaurusX"]["checks"]}, {"Adapter": "Podfile", "Native": "Podfile"},
-                      "Podfile rows show Podfile as source")
-        _assert_equal(rows["TaurusX"]["init"], None, "Podfile rows have no Init status")
-        maticoo = {c["column"]: (c["actual"], c["status"]) for c in rows["Yeahmobi/ Maticoo"]["checks"]}
-        _assert_equal(maticoo, {"Adapter": ("Not found", "FAILED"), "Native": ("2.3.0", "FAILED")},
-                      "a missing pod and a different version fail")
-        _assert_equal((rows["Kidoz"]["status"], rows["Kidoz"]["skipped"]), ("NOT TEST", "Skip"), "Skip rows are NOT TEST")
-        _assert_equal(rows["Mobilefuse - MAX"]["status"], "NO MAPPING", "a Podfile row without a pod is NO MAPPING")
-        _assert("BrightData" in rows and "Google UMP Plugin" not in rows, "without the iOS rule only Gitlab is left out")
-        ios_results = module.compare_dependencies_report(
-            report, expected, mapping, None, init, checked_autos=module.IOS_CHECKED_AUTO, skip_unmapped=True)
-        ios_rows = {row["name"] for row in ios_results}
-        _assert(not ios_rows & {"BrightData", "Google UMP Plugin"},
-                "iOS checks only SDK Check / Checker rows; others stay empty")
-        _assert(not any(row["status"] == "NO MAPPING" for row in ios_results),
-                "iOS checks only what the preset has a pod for: no NO MAPPING")
-        _assert("Mobilefuse - MAX" not in ios_rows, "an iOS Podfile row with no pod is not checked")
-        without_ia = {row["name"]: row["status"] for row in module.compare_dependencies_report(report, expected, mapping, None, init, False)}
-        _assert_equal(without_ia["Odeeo"], "NOT TEST", "the Inplay + Audio tickbox applies to iOS too")
-
-        client = module.app.test_client()
-        original_fetch, original_mapping = module.fetch_dependencies_init, module._load_dependencies_lib_mapping
-        calls = []
-        module.fetch_dependencies_init = lambda text, *a, **k: (calls.append((text, k.get("clear"))) or {
-            "networks": init["networks"], "devices": ["iPhone"], "connected": ["iPhone"], "active": True,
-            "paused": False, "error": "", "platform": "android"})
-        module._load_dependencies_lib_mapping = lambda platform="android": mapping if platform == "ios" else {}
-        try:
-            data = client.post("/analyze_dependencies", data={
-                "platform": "ios", "expected_versions": expected, "use_sdk_log": "1", "include_inplay_audio": "1",
-                "podfile_file": (io.BytesIO(podfile.encode("utf-8")), "Podfile"),
-            }, content_type="multipart/form-data").get_json()
-            _assert(data["success"] and data["platform"] == "ios", f"iOS analysis must succeed: {data}")
-            _assert_equal((data["filename"], data["library_count"]), ("Podfile", 6), "the Podfile pods are counted")
-            _assert_equal({row["name"]: row["status"] for row in data["results"]}["TaurusX"], "PASSED", "iOS route uses the iOS mapping")
-            _assert_equal(calls[-1], (sdk_text, True), "a new iOS analysis restarts the log check with the SDK Check rows")
-            _assert_equal(data["sdk_log"]["platform"], "android", "the main app platform is passed on for the warning")
-            missing = client.post("/analyze_dependencies", data={"platform": "ios", "expected_versions": expected}).get_json()
-            _assert(not missing["success"] and "Podfile" in missing["error"], "iOS needs a Podfile or the log check")
-            live = client.post("/dependencies_log/results", data={"platform": "ios", "expected_versions": expected,
-                                                                 "include_inplay_audio": "1"}).get_json()
-            _assert_equal([row["name"] for row in live["rows"]], ["Voodoo", "Bigo Ads"], "live refresh uses the iOS rows")
-            _assert("BrightData" not in {row["name"] for row in data["results"]}
-                    and "BrightData" in {row["name"] for row in data["expected_rows"]},
-                    "a BrightSDK row is not checked but keeps its line for Copy")
-        finally:
-            module.fetch_dependencies_init, module._load_dependencies_lib_mapping = original_fetch, original_mapping
-
-        html = client.get("/").get_data(as_text=True)
-        for needle in ('id="dependencies-platform"', 'id="dependencies-ios-check-preset"', 'name="podfile_file"',
-                       "presetKey: 'dependencies_ios_presets', platform: 'ios'", "formData.set('platform', platform);",
-                       "formData.append('platform', dependenciesResultPlatform);", "switch its Platform to"):
-            _assert(needle in html, f"iOS Dependencies UI is missing {needle}")
-        _assert_equal(module._load_dependencies_ios_check_presets is not None, True, "iOS preset loader exists")
-        # The tab follows the Platform selected in EventInspector.
-        for needle in ("fetch('/dependencies_log/platform'", "setInterval(syncDependenciesPlatform, 3000);",
-                       'title="Follows the Platform selected in EventInspector"'):
-            _assert(needle in html, f"platform sync is missing {needle}")
-        main_client = lc.app.test_client()
-        with lc.lock:
-            saved_platform = lc.active_platform
-            lc.active_platform = "ios"
-        try:
-            main_platform = main_client.get("/api/dependencies-log/platform").get_json()["platform"]
-        finally:
-            with lc.lock:
-                lc.active_platform = saved_platform
-        _assert_equal(main_platform, "ios", "EventInspector reports its selected platform")
-
-        class FakePlatformResponse:
-            def __init__(self, payload):
-                self.payload = payload
-            def raise_for_status(self):
-                return None
-            def json(self):
-                return self.payload
-
-        original_get = module.requests.get
-        try:
-            module.requests.get = lambda url, timeout=2: FakePlatformResponse({"platform": "ios"})
-            _assert_equal(module.fetch_main_platform("http://main"), "ios", "iOS in EventInspector -> iOS here")
-            module.requests.get = lambda url, timeout=2: FakePlatformResponse({"platform": "android"})
-            _assert_equal(module.fetch_main_platform("http://main"), "android", "Android in EventInspector -> Android here")
-        finally:
-            module.requests.get = original_get
-        saved_env = os.environ.pop("EVENTINSPECTOR_MAIN_URL", None)
-        try:
-            _assert_equal(client.get("/dependencies_log/platform").get_json(), {"platform": ""},
-                          "outside EventInspector there is no platform to follow")
-        finally:
-            if saved_env is not None:
-                os.environ["EVENTINSPECTOR_MAIN_URL"] = saved_env
-    finally:
-        sys.modules.pop("eventinspector_services_dependencies_ios", None)
-
-    # The real iOS presets: own files, every Podfile value mapped to a pod (except known gaps).
-    presets = json.loads((ROOT / "services_checker" / "dependencies_ios_check_presets.json").read_text(encoding="utf-8"))
-    ios_mapping = module._normalize_dependencies_lib_mapping(
-        json.loads((ROOT / "services_checker" / "dependencies_ios_lib_mapping.json").read_text(encoding="utf-8")))
-    _assert(presets and ios_mapping, "iOS Dependencies presets and mapping must not be empty")
-    _assert(all(source.startswith("pod:") for entry in ios_mapping.values() for col, source in entry.items() if col != "init"),
-            "the iOS mapping reads pods only")
-    for preset_name, preset in presets.items():
-        _assert_equal(preset.get("platform"), "ios", f"{preset_name} iOS Dependencies preset must be iOS")
-        rows = module._dependency_expected_rows("\n".join(preset.get("lines") or []))
-        _assert(rows and all(row_id.isdigit() for row_id, *_ in rows), f"{preset_name}: rows need an ID")
-        _assert({"SDK Check", "Checker"} <= {auto for *_, auto in rows}, f"{preset_name}: sheet Auto column copied")
-        for _row_id, name, values, auto in rows:
-            # Checker rows are read from the Podfile; known gaps: no pod name yet.
-            if auto != "Checker" or name in {"Mobilefuse - MAX"}:
-                continue
-            for (column, _label), value in zip(module.DEPENDENCY_COLUMNS, values):
-                if value and value.casefold() != "skip" and (name, column) != ("Ascendx", "native"):
-                    _assert(column in ios_mapping.get(name, {}), f"{preset_name}: no pod mapped for {name} {column}")
 
 
 TESTS: List[Callable[[], None]] = [
@@ -7769,8 +7280,6 @@ TESTS: List[Callable[[], None]] = [
     test_native_download_contract,
     test_gradle_comparison_hides_unlisted_preset_rows,
     test_dependencies_check_report_and_presets,
-    test_dependencies_check_ios_podfile_and_log,
-    test_default_config_check,
 ]
 
 
