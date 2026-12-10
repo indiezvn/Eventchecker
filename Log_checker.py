@@ -5,9 +5,11 @@
 # that number is MAJOR*100000 + MINOR*1000 + BUILD and must never go down.
 # The marker must stay the only vX.Y.Z(N) text in this file.
 APP_VERSION = "2.6.0"
-APP_BUILD = 5
-APP_UPDATE_MARKER = "v2.6.0(206005)"
+APP_BUILD = 6
+APP_UPDATE_MARKER = "v2.6.0(206006)"
 
+import csv
+import io
 import json
 import re
 import subprocess
@@ -4894,7 +4896,7 @@ HTML_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:,"> <!-- Fix lỗi Favicon 404 -->
-    <title>Event Inspector v2.6.0 (5)</title>
+    <title>Event Inspector v2.6.0 (6)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
     <style>
@@ -5095,7 +5097,7 @@ HTML_TEMPLATE = """
                     <div>
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-xl font-bold text-gray-700">Event Inspector</h1>
-                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (5)</span>
+                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (6)</span>
                         </div>
                         <p class="text-sm text-gray-500">Integrates Load Ads & Event Validation.</p>
                     </div>
@@ -5166,6 +5168,7 @@ HTML_TEMPLATE = """
                     <button id="tabBtnCallbackAd" class="tab-btn text-sm font-semibold py-2 px-4 -mb-px border-b-2 border-transparent" onclick="switchTab('CallbackAd')">CallBack & Ads</button>
                     <button id="tabBtnPriceRotation" class="tab-btn text-sm font-semibold py-2 px-4 -mb-px border-b-2 border-transparent" onclick="switchTab('PriceRotation')">Bidding</button>
                     <button id="tabBtnSdkCheck" class="tab-btn text-sm font-semibold py-2 px-4 -mb-px border-b-2 border-transparent" onclick="switchTab('SdkCheck')">SDK Check</button>
+                    <button id="tabBtnDefaultConfig" class="tab-btn text-sm font-semibold py-2 px-4 -mb-px border-b-2 border-transparent" onclick="switchTab('DefaultConfig')">Default Config</button>
                     <button id="tabBtnBrightSDK" class="tab-btn text-sm font-semibold py-2 px-4 -mb-px border-b-2 border-transparent" onclick="switchTab('BrightSDK')">Bright/SKAds</button>
                     <button id="tabBtnPackage" class="tab-btn text-sm font-semibold py-2 px-4 -mb-px border-b-2 border-transparent" onclick="switchTab('Package')">Package Logcat</button>
                     <button id="tabBtnServicesChecker" class="tab-btn text-sm font-semibold py-2 px-4 -mb-px border-b-2 border-transparent" onclick="switchTab('ServicesChecker')">Services Checker</button>
@@ -5773,6 +5776,61 @@ HTML_TEMPLATE = """
                             <tbody id="perfSessionsRows"></tbody>
                         </table>
                     </div>
+                </div>
+            </div>
+
+            <!-- TAB: Default Config (RemoteConfig defaults in the game log vs the config sheet) -->
+            <div id="tabContentDefaultConfig" class="hidden">
+                <div class="bg-white rounded-xl shadow-md p-4 mb-4">
+                    <div class="flex items-center justify-between gap-3 flex-wrap mb-2">
+                        <h2 class="text-lg font-semibold">Default Config</h2>
+                        <div class="flex items-center gap-2 text-sm">
+                            <span class="text-gray-600">Platform:</span>
+                            <span id="configCheckPlatformLabel" class="font-semibold" title="The Platform selected in EventInspector">Android</span>
+                            <button type="button" id="configCheckResetBtn" class="text-xs font-semibold py-1.5 px-3 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100">Reset</button>
+                        </div>
+                    </div>
+                    <p class="text-xs text-gray-500 mb-3">Compares the Firebase RemoteConfig default values printed by the game
+                        (<code>[[Firebase,RemoteConfig]] ...->_LogConfigs</code>) with the config sheet. The sheet download
+                        (id, android, ios) is read from the column of the selected Platform; an empty iOS cell uses the Android value.</p>
+                    <form id="configCheckForm">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-3">
+                            <div>
+                                <label for="configCheckLogFile" class="block text-xs font-medium text-gray-700 mb-1">Game log (Package Log export, prefer the _full.log):</label>
+                                <input type="file" name="log_file" id="configCheckLogFile" accept=".log,.txt" class="block w-full text-sm" required>
+                            </div>
+                            <div>
+                                <label for="configCheckSheetFile" class="block text-xs font-medium text-gray-700 mb-1">Config sheet (.csv / .tsv download of the sheet):</label>
+                                <input type="file" name="sheet_file" id="configCheckSheetFile" accept=".csv,.tsv,.txt" class="block w-full text-sm">
+                            </div>
+                        </div>
+                        <label for="configCheckSheetText" class="block text-xs font-medium text-gray-700 mb-1">Or paste the sheet (copied cells: name, value):</label>
+                        <textarea name="sheet_text" id="configCheckSheetText" rows="3" class="w-full p-2 border rounded-md shadow-sm font-mono text-sm mb-3" placeholder="Used when no sheet file is selected"></textarea>
+                        <div class="flex items-center gap-3">
+                            <button type="submit" id="configCheckRunBtn" class="bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold py-2 px-4 rounded-md">Check configs</button>
+                            <span id="configCheckStatus" class="text-sm text-gray-600"></span>
+                        </div>
+                    </form>
+                </div>
+                <div id="configCheckResults" class="bg-white rounded-xl shadow-md p-4 hidden">
+                    <div class="flex items-center justify-between gap-3 flex-wrap mb-3">
+                        <div id="configCheckSummary" class="text-sm"></div>
+                        <div class="flex items-center gap-2">
+                            <select id="configCheckFilter" class="border border-gray-300 rounded-md px-2 py-1.5 text-sm bg-white">
+                                <option value="">All statuses</option>
+                                <option value="problems">Problems only (DIFF / SHEET_JSON_INVALID / MISSING / EXTRA)</option>
+                                <option value="MATCH">MATCH</option>
+                                <option value="MATCH_SPLIT_ARTIFACT">MATCH_SPLIT_ARTIFACT</option>
+                                <option value="PARTIAL_MATCH">PARTIAL_MATCH (log iOS bị cắt)</option>
+                                <option value="DIFF">DIFF</option>
+                                <option value="SHEET_JSON_INVALID">SHEET_JSON_INVALID</option>
+                                <option value="MISSING_IN_BUILD">MISSING_IN_BUILD</option>
+                                <option value="EXTRA_IN_BUILD">EXTRA_IN_BUILD</option>
+                            </select>
+                            <button type="button" id="configCheckExportBtn" class="text-xs font-semibold py-1.5 px-3 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100">Export CSV</button>
+                        </div>
+                    </div>
+                    <div id="configCheckOutput" class="overflow-x-auto"></div>
                 </div>
             </div>
 
@@ -6688,8 +6746,15 @@ HTML_TEMPLATE = """
             document.getElementById('startPackageLogIosFullBtn')?.classList.toggle('hidden', activePlatform !== 'ios');
             document.getElementById('iosOsTraceToggle')?.classList.toggle('hidden', activePlatform !== 'ios');
             resetBrightSdkUiState();
+            refreshConfigCheckForPlatform();
             resetRuntimeUiForPlatformSwitch();
             socket.emit('set_platform', { platform: activePlatform, reset: !!persist });
+        }
+
+        // The Default Config tab reads the sheet column of the active platform. Its code is
+        // declared further down: during the first page setup it is not ready yet (skip).
+        function refreshConfigCheckForPlatform() {
+            try { configCheckOnTabShown(); } catch (error) { /* not initialised yet */ }
         }
 
         document.querySelectorAll('[data-platform-choice]').forEach(btn => {
@@ -6765,7 +6830,7 @@ HTML_TEMPLATE = """
         function switchTab(tabName) {
             currentTab = tabName;
             // Hide all contents with Safety Check
-            ['tabContentLoadAds', 'tabContentLoadAdsExt', 'tabContentValidator', 'tabContentDefaultAdEvents', 'tabContentBrightSDK', 'tabContentSpecific', 'tabContentAdRevenue', 'tabContentCallbackAd', 'tabContentPriceRotation', 'tabContentSdkCheck', 'tabContentServicesChecker', 'tabContentPerformance', 'tabContentPackage'].forEach(id => {
+            ['tabContentLoadAds', 'tabContentLoadAdsExt', 'tabContentValidator', 'tabContentDefaultAdEvents', 'tabContentBrightSDK', 'tabContentSpecific', 'tabContentAdRevenue', 'tabContentCallbackAd', 'tabContentPriceRotation', 'tabContentSdkCheck', 'tabContentDefaultConfig', 'tabContentServicesChecker', 'tabContentPerformance', 'tabContentPackage'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.classList.add('hidden');
                 else console.warn('Missing element ID:', id);
@@ -6790,6 +6855,7 @@ HTML_TEMPLATE = """
             if (tabName === 'LoadAds' && loadAdsLive) loadAdsLive.onTabShown();
             if (tabName === 'LoadAdsExt' && loadAdsExtLive) loadAdsExtLive.onTabShown();
             if (tabName === 'ServicesChecker') openServicesChecker();
+            if (tabName === 'DefaultConfig') configCheckOnTabShown();
             if (['Validator', 'DefaultAdEvents', 'Specific', 'AdRevenue'].includes(tabName)) {
                 // The profile is shared by all validation/revenue tabs. Sync
                 // it on tab entry so a tab cannot keep a stale selector after
@@ -6931,6 +6997,181 @@ HTML_TEMPLATE = """
         });
 
         // --- Rendering Helpers ---
+        // --- Default Config tab: RemoteConfig defaults in the game log vs the config sheet ---
+        // The sheet column follows the Platform selected in EventInspector (activePlatform).
+        const CONFIG_CHECK_NL = String.fromCharCode(10);
+        const CONFIG_CHECK_BSL = String.fromCharCode(92);
+        const CONFIG_CHECK_CLASS = {
+            'MATCH': 'text-green-600', 'MATCH_SPLIT_ARTIFACT': 'text-green-500', 'PARTIAL_MATCH': 'text-teal-500', 'DIFF': 'text-red-600',
+            'SHEET_JSON_INVALID': 'text-amber-600', 'MISSING_IN_BUILD': 'text-gray-500', 'EXTRA_IN_BUILD': 'text-gray-500',
+        };
+        const CONFIG_CHECK_PROBLEMS = new Set(['DIFF', 'SHEET_JSON_INVALID', 'MISSING_IN_BUILD', 'EXTRA_IN_BUILD']);
+        let lastConfigCheckResult = null;
+        const configCheckEsc = value => {
+            const p = document.createElement('p');
+            p.textContent = String(value == null ? '' : value);
+            return p.innerHTML;
+        };
+        function configCheckPlatform() {
+            return activePlatform === 'ios' ? 'ios' : 'android';
+        }
+        function configCheckOnTabShown() {
+            const label = document.getElementById('configCheckPlatformLabel');
+            if (label) label.textContent = configCheckPlatform() === 'ios' ? 'iOS' : 'Android';
+            if (!lastConfigCheckResult || lastConfigCheckResult.platform === configCheckPlatform()) return;
+            // The results were read from the other platform's column: check again with the
+            // files still selected (now the new platform's column), or clear them.
+            const logFile = document.getElementById('configCheckLogFile');
+            const sheetFile = document.getElementById('configCheckSheetFile');
+            const sheetText = document.getElementById('configCheckSheetText');
+            const form = document.getElementById('configCheckForm');
+            const canRerun = logFile && logFile.files.length
+                && ((sheetFile && sheetFile.files.length) || (sheetText && sheetText.value.trim()));
+            resetConfigCheck(false);
+            if (canRerun && form) form.requestSubmit();
+        }
+        function resetConfigCheck(clearInputs) {
+            lastConfigCheckResult = null;
+            if (clearInputs) {
+                const form = document.getElementById('configCheckForm');
+                if (form) form.reset();
+            }
+            document.getElementById('configCheckResults')?.classList.add('hidden');
+            const output = document.getElementById('configCheckOutput');
+            if (output) output.innerHTML = '';
+            const status = document.getElementById('configCheckStatus');
+            if (status) status.textContent = '';
+        }
+        function configCheckVisibleRows() {
+            const rows = (lastConfigCheckResult && lastConfigCheckResult.results) || [];
+            const filter = document.getElementById('configCheckFilter')?.value || '';
+            if (!filter) return rows;
+            if (filter === 'problems') return rows.filter(row => CONFIG_CHECK_PROBLEMS.has(row.status));
+            return rows.filter(row => row.status === filter);
+        }
+        function configCheckNotes(row) {
+            const notes = [];
+            if (row.from_android) notes.push('Ô iOS trống: dùng giá trị cột Android');
+            if ((row.sheet_invisible || []).length) notes.push(`sheet có ký tự vô hình (${row.sheet_invisible.join(', ')}): đã bỏ qua rồi so`);
+            if (row.sheet_escaped) notes.push(`sheet ghi dạng ${CONFIG_CHECK_BSL}" (copy từ log): đã bỏ dấu ${CONFIG_CHECK_BSL} rồi so`);
+            if (row.split_in_log) notes.push('log bị cắt thành nhiều dòng, đã ghép lại');
+            if (row.from_get) notes.push('dòng _LogConfigs bị iOS cắt (<…>): so bằng giá trị đầy đủ của dòng ->Get');
+            if ((row.confirmed_by_get || []).length) notes.push(`mất dấu cách ở chỗ cắt dòng log (${row.confirmed_by_get.join(', ')}), dòng ->Get vẫn có nên không tính là lỗi`);
+            if (row.remote_empty === false) notes.push('có remote value: game có thể không dùng default này');
+            return notes;
+        }
+        function renderConfigCheck() {
+            const data = lastConfigCheckResult;
+            if (!data) return;
+            const counts = {};
+            (data.results || []).forEach(row => { counts[row.status] = (counts[row.status] || 0) + 1; });
+            document.getElementById('configCheckSummary').innerHTML =
+                `<strong>${data.platform === 'ios' ? 'iOS' : 'Android'}</strong> · log: ${configCheckEsc(data.log_filename)} (${data.log_count} configs) · sheet: ${configCheckEsc(data.sheet_name)} (${data.sheet_count} configs, column ${configCheckEsc(data.sheet_column)})` +
+                (data.fallback_count ? ` · ${data.fallback_count} iOS cells empty: Android value used` : '') + '<br>' +
+                Object.keys(CONFIG_CHECK_CLASS).map(status => `<span class="font-semibold ${CONFIG_CHECK_CLASS[status]}">${status} ${counts[status] || 0}</span>`).join(' · ');
+            const output = document.getElementById('configCheckOutput');
+            const rows = configCheckVisibleRows();
+            if (!rows.length) {
+                output.innerHTML = '<p class="text-sm text-gray-600">No config with this status.</p>';
+                return;
+            }
+            output.innerHTML = '<table class="min-w-full text-sm"><thead><tr class="border-b">' +
+                '<th class="text-left p-2">#</th><th class="text-left p-2">Config</th><th class="text-left p-2">Status</th>' +
+                '<th class="text-left p-2">Details</th><th class="text-left p-2"></th></tr></thead><tbody>' +
+                rows.map(row => {
+                    const index = data.results.indexOf(row);
+                    const notes = configCheckNotes(row);
+                    const detail = row.detail || [];
+                    // One finding: show the sentence itself. Several: a count, open for the list.
+                    const isDiffList = (row.status === 'DIFF' && !row.truncated_in_log) || row.status === 'MATCH_SPLIT_ARTIFACT';
+                    let detailHtml = '';
+                    if (detail.length === 1) {
+                        detailHtml = `<div class="whitespace-pre-wrap">${configCheckEsc(detail[0])}</div>`;
+                    } else if (detail.length > 1) {
+                        const head = isDiffList ? `${detail.length} chỗ khác` : configCheckEsc(String(detail[0]).slice(0, 160));
+                        const list = isDiffList ? detail : detail.slice(1);
+                        detailHtml = `<details><summary class="cursor-pointer">${head}</summary><pre class="whitespace-pre-wrap text-xs mt-1">${configCheckEsc(list.join(CONFIG_CHECK_NL))}</pre></details>`;
+                    }
+                    const download = row.has_log_json
+                        ? `<button type="button" class="text-xs font-semibold py-1 px-2 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100" data-config-download="${index}">Download JSON from build</button>` : '';
+                    return `<tr class="border-b align-top" data-status="${configCheckEsc(row.status)}"><td class="p-2">${index + 1}</td>` +
+                        `<td class="p-2 font-mono">${configCheckEsc(row.key)}</td>` +
+                        `<td class="p-2 font-semibold ${CONFIG_CHECK_CLASS[row.status] || ''}">${configCheckEsc(row.status)}${row.fixed_matches ? '<div class="text-xs font-normal text-green-600">nội dung khớp build</div>' : ''}</td>` +
+                        `<td class="p-2">${detailHtml}${notes.length ? `<div class="text-xs text-gray-500">${configCheckEsc(notes.join('; '))}</div>` : ''}</td>` +
+                        `<td class="p-2">${download}</td></tr>`;
+                }).join('') + '</tbody></table>';
+        }
+        function configCheckSave(name, text, type) {
+            const blob = new Blob([text], { type });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = name;
+            document.body.appendChild(link);
+            link.click();
+            setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
+        }
+        document.getElementById('configCheckOutput')?.addEventListener('click', async (event) => {
+            const button = event.target.closest('[data-config-download]');
+            if (!button || !lastConfigCheckResult) return;
+            const row = lastConfigCheckResult.results[Number(button.dataset.configDownload)];
+            if (!row) return;
+            // The build's value is fetched only on request (it can hold api keys).
+            const formData = new FormData();
+            formData.append('token', lastConfigCheckResult.token);
+            formData.append('key', row.key);
+            const status = document.getElementById('configCheckStatus');
+            try {
+                const response = await fetch('/api/config-check/log-json', { method: 'POST', body: formData });
+                const data = await response.json();
+                if (!data.success) { if (status) status.textContent = data.error || 'Download failed'; return; }
+                configCheckSave(`${row.key}.json`, data.json, 'application/json');
+            } catch (error) {
+                if (status) status.textContent = 'Download failed: ' + String(error);
+            }
+        });
+        document.getElementById('configCheckFilter')?.addEventListener('change', renderConfigCheck);
+        document.getElementById('configCheckExportBtn')?.addEventListener('click', () => {
+            if (!lastConfigCheckResult) return;
+            const cell = value => '"' + String(value == null ? '' : value).split('"').join('""') + '"';
+            const lines = [['#', 'Config', 'Status', 'Details', 'Notes'].map(cell).join(',')];
+            lastConfigCheckResult.results.forEach((row, index) => {
+                lines.push([index + 1, row.key, row.status, (row.detail || []).join(' | '), configCheckNotes(row).join('; ')].map(cell).join(','));
+            });
+            configCheckSave(`default_config_${lastConfigCheckResult.platform}.csv`, String.fromCharCode(65279) + lines.join(CONFIG_CHECK_NL), 'text/csv');
+        });
+        document.getElementById('configCheckResetBtn')?.addEventListener('click', () => resetConfigCheck(true));
+        document.getElementById('configCheckForm')?.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const form = event.target;
+            const status = document.getElementById('configCheckStatus');
+            const formData = new FormData(form);
+            formData.set('platform', configCheckPlatform());
+            const sheetFile = document.getElementById('configCheckSheetFile');
+            if (!(sheetFile && sheetFile.files.length) && !String(formData.get('sheet_text') || '').trim()) {
+                status.textContent = 'Select the sheet file (.csv / .tsv) or paste the sheet.';
+                return;
+            }
+            const button = document.getElementById('configCheckRunBtn');
+            button.disabled = true;
+            status.textContent = 'Checking...';
+            try {
+                const response = await fetch('/api/config-check', { method: 'POST', body: formData });
+                const data = await response.json();
+                if (!data.success) {
+                    status.textContent = data.error || 'Config check failed';
+                    return;
+                }
+                status.textContent = '';
+                lastConfigCheckResult = data;
+                document.getElementById('configCheckResults').classList.remove('hidden');
+                renderConfigCheck();
+            } catch (error) {
+                status.textContent = 'Config check failed: ' + String(error);
+            } finally {
+                button.disabled = false;
+            }
+        });
+
         function escapeHTML(str) {
             if (!str) return '';
             const p = document.createElement("p");
@@ -9120,8 +9361,20 @@ HTML_TEMPLATE = """
             return match ? text.slice(match.index + match[0].length) : (text || '');
         }
 
-        // Where JSON starts: a "{" or a "[" that opens data (not a "[Tag]" prefix).
-        const JSON_START_PATTERN = /\\{|\\[(?=\\s*[\\[{"\\d\\]tfn-])/;
+        // Where JSON starts: a "{" or a "[" that opens data, not a "[Tag]" or
+        // "[[Firebase,RemoteConfig]]" prefix (a "[" must be followed by a JSON value).
+        const JSON_START_PATTERN = /\\{|\\[(?=\\s*(?:[{"\\d\\]-]|true\\b|false\\b|null\\b|\\[\\s*(?:[\\[{"\\d\\]-]|true\\b|false\\b|null\\b)))/;
+
+        // Continuation rows may repeat only the tag ("[[Firebase,RemoteConfig]] ")
+        // and not the rest of the first row's prefix: drop that shared tag head.
+        function stripSharedTagHead(part, prefix) {
+            let k = 0;
+            while (k < prefix.length && k < part.length && prefix[k] === part[k]) k++;
+            const cut = part.slice(0, k).lastIndexOf(' ');
+            if (cut <= 0) return part;
+            const head = part.slice(0, cut).trimEnd();
+            return /[\\]:]$/.test(head) ? part.slice(cut + 1) : part;
+        }
 
         // True when the first JSON object/array in the text never closes: the
         // log was cut (logcat splits long messages into several lines).
@@ -9161,6 +9414,7 @@ HTML_TEMPLATE = """
                         let part = decodeIosSyslogEscapes(logMessageCore(getRowMessageText(rows[j]) || nextLine));
                         if (prefix.trim() && part.startsWith(prefix)) part = part.slice(prefix.length);
                         else if (prefix.trim() && part.trimStart().startsWith(prefix.trim())) part = part.trimStart().slice(prefix.trim().length).trimStart();
+                        else if (prefix.trim()) part = stripSharedTagHead(part, prefix);
                         joined += part;
                         group.rows.push(rows[j]);
                         group.lines.push(nextLine);
@@ -9309,6 +9563,7 @@ HTML_TEMPLATE = """
             activePlatform = platform;
             if (platformBtn) platformBtn.textContent = `Platform: ${platformLabel(platform)}`;
             if (platformChanged) resetDeviceStatusUi(platform);
+            if (platformChanged) refreshConfigCheckForPlatform();
             syncPlatformUi();
             if (platform === 'ios') {
                 installationIdState = {
@@ -13109,19 +13364,613 @@ def _dependencies_init_results():
     return devices
 
 
+# --- Config Check: Firebase RemoteConfig default values (game log) vs the config sheet ---
+# The game prints every RemoteConfig key at start:
+#   [[Firebase,RemoteConfig]] MobileFirebaseRemoteConfigService->_LogConfigs: {"label":"allConfigs","key":"X","defaultValue":"..."}
+# Long values are cut by logcat into several lines (same TID, the tag repeated, joined with
+# no separator). The sheet export (CSV/TSV) has one row per config: id, android, ios.
+# Sheet values can hold api keys: they are never logged and are masked in the details.
+CONFIG_CHECK_LOG_TAG = "[[Firebase,RemoteConfig]] "
+CONFIG_CHECK_START_RE = re.compile(
+    r'_LogConfigs: \{"label":"allConfigs","key":"([^"]+)","(value|defaultValue)":"(.*)$')
+CONFIG_CHECK_ANDROID_RE = re.compile(r'\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+(\d+)\s+(\d+)\s+[VDIWEF] Unity\s*: (.*)$')
+CONFIG_CHECK_STATUSES = ("MATCH", "MATCH_SPLIT_ARTIFACT", "PARTIAL_MATCH", "DIFF", "SHEET_JSON_INVALID",
+                         "MISSING_IN_BUILD", "EXTRA_IN_BUILD")
+CONFIG_CHECK_SECRET_KEY_RE = re.compile(r"(api[_-]?key|secret|token|password)", re.IGNORECASE)
+CONFIG_CHECK_MAX_CONTINUATION = 2000
+# The repository's read of a config prints its current value too, cut at other places:
+#   [RemoteConfig] XRepository->Get: {"Name":"X","_currentValueString":"..."}
+# With no remote value, the current value is the default: a space lost at a cut of the
+# _LogConfigs print is still there in this one (and the other way round).
+CONFIG_CHECK_GET_RE = re.compile(r'\[RemoteConfig\] (\S+?)->Get: \{"Name":"([^"]+)","_currentValueString":(.*)$')
+
+
+# iOS syslog writes some characters as vis escapes: a backslash is \134 (so \" in a JSON
+# string arrives as \134") and non-ASCII bytes are \M-x / \M^x (the "…" of a cut line is
+# \M-b\M^@\M-&). iOS also cuts a long line at about 1000 characters and ends it with <…>:
+# the rest of that value is not in the log at all.
+CONFIG_CHECK_IOS_VIS_RE = re.compile(r'\\(?:([0-7]{3})|M-(.)|M\^(.)|\^(.))', re.S)
+CONFIG_CHECK_TRUNCATED_MARK = "<\u2026>"
+
+
+def _config_check_decode_ios(line):
+    """An iOS syslog line with its vis escapes decoded back to text."""
+    if "\\" not in line:
+        return line
+    out = bytearray()
+    pos = 0
+    for match in CONFIG_CHECK_IOS_VIS_RE.finditer(line):
+        out += line[pos:match.start()].encode("utf-8")
+        octal, meta, meta_ctrl, ctrl = match.groups()
+        if octal:
+            out.append(int(octal, 8) & 0xFF)
+        elif meta is not None:
+            out.append((ord(meta) | 0x80) & 0xFF)
+        elif meta_ctrl is not None:
+            out.append(((ord(meta_ctrl) ^ 0x40) | 0x80) & 0xFF)
+        else:
+            out.append((ord(ctrl) ^ 0x40) & 0xFF)
+        pos = match.end()
+    out += line[pos:].encode("utf-8")
+    return out.decode("utf-8", errors="replace")
+
+
+def _config_check_minify(text):
+    """The JSON text without the spaces/new lines outside strings (values kept as written)."""
+    out = []
+    in_string = escaped = False
+    for char in str(text or ""):
+        if in_string:
+            out.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+            out.append(char)
+        elif not char.isspace():
+            out.append(char)
+    return "".join(out)
+
+
+def _config_check_unescape_partial(raw):
+    """A JSON string body cut anywhere (maybe in the middle of an escape), unescaped."""
+    for cut in range(0, 7):
+        body = raw[:len(raw) - cut] if cut else raw
+        try:
+            return json.loads('"' + body + '"')
+        except ValueError:
+            continue
+    return raw.replace('\\"', '"')
+
+
+def _config_check_line_body(line):
+    """(thread id or None, text after the tag) of a RemoteConfig log line, else None."""
+    index = line.find(CONFIG_CHECK_LOG_TAG)
+    if index < 0:
+        return None
+    match = CONFIG_CHECK_ANDROID_RE.search(line)
+    return (match.group(2) if match else None), line[index + len(CONFIG_CHECK_LOG_TAG):]
+
+
+def parse_config_check_log(text):
+    """{key: {"value", "defaultValue", "split"}} from the game log (first print of a key wins).
+
+    A value cut over several lines is joined back: following lines of the same thread
+    (Android TID; any RemoteConfig line where the log has no TID, e.g. iOS) that carry the
+    tag and do not start a new ->_LogConfigs. A space exactly at a cut is lost by logcat.
+    """
+    lines = [
+        _config_check_decode_ios(line)
+        if "RemoteConfig" in line and not CONFIG_CHECK_ANDROID_RE.search(line) else line
+        for line in text.splitlines()
+    ]
+    out = {}
+    for index, line in enumerate(lines):
+        match = CONFIG_CHECK_START_RE.search(line)
+        if not match:
+            continue
+        key, kind, buf = match.group(1), match.group(2), match.group(3)
+        entry = out.setdefault(key, {"value": None, "defaultValue": None, "split": False})
+        if entry[kind] is not None:
+            continue
+        if buf.endswith(CONFIG_CHECK_TRUNCATED_MARK):
+            # iOS cut this line: the rest of the value is not in the log.
+            entry[kind] = _config_check_unescape_partial(buf[:-len(CONFIG_CHECK_TRUNCATED_MARK)])
+            if kind == "defaultValue":
+                entry["truncated"] = True
+            continue
+        start = _config_check_line_body(line)
+        tid = start[0] if start else None
+        j = index + 1
+        while not buf.endswith('"}') and j < len(lines) and j - index <= CONFIG_CHECK_MAX_CONTINUATION:
+            part = _config_check_line_body(lines[j])
+            j += 1
+            if part is None or (tid is not None and part[0] != tid):
+                continue
+            if "->_LogConfigs" in part[1]:
+                break  # the next config started: this value was cut short
+            buf += part[1]
+            entry["split"] = True
+        raw = buf[:-2] if buf.endswith('"}') else buf
+        try:
+            entry[kind] = json.loads('"' + raw + '"')
+        except ValueError:
+            entry[kind] = raw.replace('\\"', '"')
+    for key, current in _parse_config_check_get_prints(lines).items():
+        if key in out:
+            out[key]["current"] = current
+    return out
+
+
+def _parse_config_check_get_prints(lines):
+    """{key: current value string} from the first complete "->Get" print of each config."""
+    found = {}
+    decoder = json.JSONDecoder()
+    for index, line in enumerate(lines):
+        match = CONFIG_CHECK_GET_RE.search(line)
+        if not match or match.group(2) in found:
+            continue
+        repo, key, buf = match.group(1), match.group(2), match.group(3)
+        if buf.endswith(CONFIG_CHECK_TRUNCATED_MARK):
+            continue  # cut by iOS: not a complete value
+        tid_match = CONFIG_CHECK_ANDROID_RE.search(line)
+        tid = tid_match.group(2) if tid_match else None
+        prefix = f"[RemoteConfig] {repo}->Get: "
+        j = index + 1
+        value = None
+        while value is None:
+            try:
+                value = decoder.raw_decode(buf)[0]
+                break
+            except ValueError:
+                pass
+            if j >= len(lines) or j - index > CONFIG_CHECK_MAX_CONTINUATION:
+                break
+            next_line = lines[j]
+            j += 1
+            at = next_line.find(prefix)
+            if at < 0:
+                continue
+            next_tid = CONFIG_CHECK_ANDROID_RE.search(next_line)
+            if tid is not None and (not next_tid or next_tid.group(2) != tid):
+                continue
+            body = next_line[at + len(prefix):]
+            if body.startswith("{"):
+                break  # a new print started: this one was cut short
+            buf += body
+        if isinstance(value, str):
+            found[key] = value
+    return found
+
+
+def parse_config_check_sheet(text, platform="android"):
+    """Rows of the sheet export: {"values": {name: value}, "fallback": [names], "column": label}.
+
+    With a header that has "android" / "ios" columns, the platform's column is used; an
+    empty iOS cell means the same value as Android (the sheet fills iOS only when it
+    differs). Without such a header the 2nd column is the value.
+    """
+    csv.field_size_limit(10 ** 8)
+    text = text.lstrip("\ufeff")
+    delimiter = "\t" if "\t" in text.split("\n", 1)[0] or ("\t" in text and "," not in text.split("\n", 1)[0]) else ","
+    rows = [row for row in csv.reader(io.StringIO(text), delimiter=delimiter) if row and row[0].strip()]
+    values, fallback = {}, []
+    if not rows:
+        return {"values": values, "fallback": fallback, "column": ""}
+    header = [cell.strip().casefold() for cell in rows[0]]
+    platform = "ios" if platform == "ios" else "android"
+    if "android" in header or "ios" in header:
+        own = header.index(platform) if platform in header else None
+        android = header.index("android") if "android" in header else None
+        for row in rows[1:]:
+            name = row[0].strip()
+            value = row[own] if own is not None and own < len(row) else ""
+            if not value.strip() and platform == "ios" and android is not None and android < len(row):
+                value = row[android]
+                if value.strip():
+                    fallback.append(name)
+            values[name] = value
+        return {"values": values, "fallback": fallback, "column": platform}
+    for row in rows:
+        name = row[0].strip()
+        if name.casefold() in {"id", "config", "name", "key", "config name"}:
+            continue
+        values[name] = row[1] if len(row) > 1 else ""
+    return {"values": values, "fallback": fallback, "column": "value"}
+
+
+def _config_check_json(text):
+    try:
+        return json.loads(text), None
+    except ValueError as exc:
+        return None, _config_check_json_error(text, exc)
+
+
+CONFIG_CHECK_INVISIBLE_CHARS = {"\u200b": "zero-width space U+200B", "\u200c": "zero-width non-joiner U+200C",
+                                "\u200d": "zero-width joiner U+200D", "\u2060": "word joiner U+2060",
+                                "\ufeff": "BOM U+FEFF", "\u00a0": "non-breaking space U+00A0"}
+# Python's JSON errors, said in Vietnamese for the Default Config details.
+CONFIG_CHECK_JSON_ERRORS_VI = (
+    ("Expecting property name enclosed in double quotes", "sau dấu phẩy phải là một tên key trong dấu nháy kép, ở đây lại có ký tự thừa (hoặc thừa dấu phẩy trước dấu đóng)"),
+    ("Expecting ',' delimiter", "thiếu dấu phẩy giữa hai phần tử"),
+    ("Expecting ':' delimiter", "thiếu dấu hai chấm sau tên key"),
+    ("Expecting value", "thiếu giá trị (hoặc có ký tự không hợp lệ)"),
+    ("Extra data", "có ký tự thừa sau khi JSON đã đóng"),
+    ("Unterminated string starting at", "chuỗi mở dấu nháy nhưng không đóng"),
+    ("Invalid control character at", "có xuống dòng/tab nằm trong chuỗi"),
+    ("Invalid \\escape", "dấu \\ escape không hợp lệ"),
+)
+
+
+def _config_check_json_error(text, exc):
+    """A plain sentence for a sheet cell that is not JSON, with the text around the error."""
+    message = getattr(exc, "msg", str(exc))
+    position = getattr(exc, "pos", None)
+    if not str(text or "").strip():
+        return "Ô sheet trống."
+    stripped = str(text).strip()
+    if len(stripped) <= 3 and stripped[:1] not in '{["' and not stripped[:1].isdigit():
+        return f"Ô sheet chỉ có «{stripped}», không phải JSON (có thể gõ nhầm)."
+    for english, vietnamese in CONFIG_CHECK_JSON_ERRORS_VI:
+        if str(message).startswith(english):
+            message = vietnamese
+            break
+    where = ""
+    if isinstance(position, int):
+        line = getattr(exc, "lineno", 1)
+        column = getattr(exc, "colno", position + 1)
+        lines = str(text).splitlines() or [""]
+        line_text = lines[line - 1] if 0 < line <= len(lines) else ""
+        before, after = line_text[:column - 1].strip(), line_text[column - 1:].strip()
+        marked = _config_check_mask_text(f"{before[-60:]} ▶{after[:40]}")
+        where = f" Lỗi ở dòng {line} của ô, chỗ dấu ▶: «{marked}»"
+    return f"Giá trị trên sheet không phải JSON hợp lệ: {message}.{where}"
+
+
+def _config_check_unescape(text):
+    """The text with its \\" escapes removed (as copied from the log), or None."""
+    try:
+        return json.loads('"' + text.replace("\n", "\\n").replace("\t", "\\t") + '"')
+    except ValueError:
+        return text.replace('\\"', '"')
+
+
+def _config_check_repair_sheet(text):
+    """(repaired text, [what was wrong]) for the usual sheet mistakes, or (None, []) if none fits."""
+    problems = []
+    repaired = text
+    found = sorted({name for char, name in CONFIG_CHECK_INVISIBLE_CHARS.items() if char in repaired})
+    if found:
+        for char in CONFIG_CHECK_INVISIBLE_CHARS:
+            repaired = repaired.replace(char, "" if char != "\u00a0" else " ")
+        problems.append(f"có ký tự vô hình ({', '.join(found)}), mắt không thấy nhưng làm hỏng JSON")
+    if '\\"' in repaired and _config_check_json(repaired)[0] is None:
+        try:
+            unescaped = json.loads('"' + repaired.replace("\n", "\\n") + '"')
+        except ValueError:
+            unescaped = repaired.replace('\\"', '"')
+        repaired = unescaped
+        problems.append('dấu nháy bị viết thành \\" (có dấu \\ phía trước) thay vì "')
+    if not problems or _config_check_json(repaired)[0] is None:
+        return None, []
+    return repaired, problems
+
+
+def _config_check_dump(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _config_check_diff(sheet, log, path=""):
+    if type(sheet) != type(log):
+        return [{"path": path or "$", "kind": "type", "sheet": type(sheet).__name__, "log": type(log).__name__}]
+    out = []
+    if isinstance(sheet, dict):
+        for key in sorted(set(sheet) | set(log)):
+            sub = f"{path}.{key}"
+            if key not in sheet:
+                out.append({"path": sub, "kind": "log_only", "sheet": None, "log": log[key]})
+            elif key not in log:
+                out.append({"path": sub, "kind": "sheet_only", "sheet": sheet[key], "log": None})
+            else:
+                out += _config_check_diff(sheet[key], log[key], sub)
+    elif isinstance(sheet, list):
+        if len(sheet) != len(log):
+            out.append({"path": path or "$", "kind": "length", "sheet": len(sheet), "log": len(log)})
+        for index, (left, right) in enumerate(zip(sheet, log)):
+            out += _config_check_diff(left, right, f"{path}[{index}]")
+    elif sheet != log:
+        out.append({"path": path or "$", "kind": "value", "sheet": sheet, "log": log})
+    return out
+
+
+def _config_check_spaces_only(sheet, log):
+    return (isinstance(sheet, str) and isinstance(log, str) and sheet != log
+            and sheet.replace(" ", "") == log.replace(" ", ""))
+
+
+def _config_check_mask(path, value):
+    if CONFIG_CHECK_SECRET_KEY_RE.search(str(path or "")) and value not in (None, ""):
+        return "***"
+    if isinstance(value, (dict, list)):
+        return _config_check_mask_json(value)
+    return value
+
+
+def _config_check_mask_json(value):
+    if isinstance(value, dict):
+        return {key: ("***" if CONFIG_CHECK_SECRET_KEY_RE.search(str(key)) and item not in (None, "")
+                      else _config_check_mask_json(item)) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_config_check_mask_json(item) for item in value]
+    return value
+
+
+def _config_check_detail_text(item):
+    sheet = _config_check_mask(item["path"], item["sheet"])
+    log = _config_check_mask(item["path"], item["log"])
+    if item["kind"] == "type":
+        return f"{item['path']}: sai kiểu dữ liệu, sheet là {item['sheet']} còn build (log) là {item['log']}"
+    if item["kind"] == "length":
+        return f"{item['path']}: số phần tử khác nhau, sheet có {item['sheet']}, build (log) có {item['log']}"
+    if item["kind"] == "log_only":
+        return f"{item['path']}: chỉ có trong build (log), sheet thiếu = {_config_check_dump(log)[:160]}"
+    if item["kind"] == "sheet_only":
+        return f"{item['path']}: chỉ có trong sheet, build (log) không có = {_config_check_dump(sheet)[:160]}"
+    return f"{item['path']}: khác giá trị, sheet={_config_check_dump(sheet)[:160]} | log={_config_check_dump(log)[:160]}"
+
+
+def _config_check_mask_text(text):
+    """Mask "api_key":"..." style values in a raw (non-JSON) text shown in the UI."""
+    return re.sub(r'((?:api[_-]?key|secret|token|password)\\?"\s*:\s*\\?")[^"\\]*', r"\1***",
+                  str(text or ""), flags=re.IGNORECASE)
+
+
+def compare_config_check(log_cfg, sheet_values, fallback=()):
+    """One row per sheet config, then the build's extra configs. Status: see CONFIG_CHECK_STATUSES."""
+    results = []
+    fallback = set(fallback or ())
+    lower_keys = {key.casefold(): key for key in log_cfg}
+    for name, sheet_text in sheet_values.items():
+        entry = log_cfg.get(name)
+        if entry is None:
+            hint = lower_keys.get(name.casefold())
+            results.append({"key": name, "status": "MISSING_IN_BUILD",
+                            "detail": [f"Build có '{hint}': chỉ khác chữ hoa/thường với tên trên sheet"] if hint else [],
+                            "from_android": name in fallback})
+            continue
+        log_text = entry["defaultValue"] if entry["defaultValue"] is not None else ""
+        row = {"key": name, "remote_empty": not entry.get("value"), "split_in_log": entry["split"],
+               "from_android": name in fallback, "detail": []}
+        sheet_json, sheet_error = _config_check_json(sheet_text)
+        invisible = sorted({label for char, label in CONFIG_CHECK_INVISIBLE_CHARS.items() if char in sheet_text})
+        if invisible and not any(char in log_text for char in CONFIG_CHECK_INVISIBLE_CHARS):
+            # Invisible characters (zero-width space...) pasted into the cell: Firebase shows
+            # them when the value is pasted there, so the content is compared without them.
+            cleaned = sheet_text
+            for char in CONFIG_CHECK_INVISIBLE_CHARS:
+                cleaned = cleaned.replace(char, "" if char != "\u00a0" else " ")
+            cleaned_json, cleaned_error = _config_check_json(cleaned)
+            if cleaned_json is not None or sheet_json is None:
+                sheet_text, sheet_json, sheet_error = cleaned, cleaned_json, cleaned_error
+                row["sheet_invisible"] = invisible
+        if sheet_json is None and '\\"' in sheet_text:
+            # A value copied from the log keeps its \\" escapes: compare it unescaped.
+            unescaped = _config_check_unescape(sheet_text)
+            unescaped_json, _ = _config_check_json(unescaped) if unescaped is not None else (None, None)
+            if unescaped_json is not None:
+                sheet_text, sheet_json, sheet_error = unescaped, unescaped_json, None
+                row["sheet_escaped"] = True
+        if entry.get("truncated") and row["remote_empty"] and entry.get("current"):
+            # iOS cut the _LogConfigs line, but the repository's ->Get print has the whole
+            # value over several lines (no remote value: the current value is the default).
+            log_text = entry["current"]
+            row["from_get"] = True
+        elif entry.get("truncated") and log_text and sheet_text.strip():
+            # iOS cut the log line: only the beginning of the value can be compared.
+            sheet_min, log_min = _config_check_minify(sheet_text), _config_check_minify(log_text)
+            row["truncated_in_log"] = True
+            if sheet_min.startswith(log_min):
+                row["status"] = "PARTIAL_MATCH"
+                row["detail"] = [f"Log iOS bị cắt (dấu <…>) nên chỉ có {len(log_min)}/{len(sheet_min)} ký tự đầu của giá trị. "
+                                 "Phần có trong log khớp với sheet; phần sau không có trong log nên không kiểm được."]
+            else:
+                at = next((i for i, (a, b) in enumerate(zip(sheet_min, log_min)) if a != b), min(len(sheet_min), len(log_min)))
+                row["status"] = "DIFF"
+                row["detail"] = [f"Giá trị trong build khác sheet ngay từ ký tự thứ {at + 1}: "
+                                 f"sheet «{_config_check_mask_text(sheet_min[max(0, at - 30):at + 50])}…» | "
+                                 f"build «{_config_check_mask_text(log_min[max(0, at - 30):at + 50])}…». "
+                                 f"(Log iOS bị cắt <…> nên chỉ so được {len(log_min)} ký tự đầu.)"]
+            results.append(row)
+            continue
+        log_json, _ = _config_check_json(log_text)
+        # The ->Get print (current value) is the default too when no remote value is set.
+        current_text = entry.get("current")
+        current_json = None
+        if current_text is not None and row["remote_empty"]:
+            current_json, _ = _config_check_json(current_text)
+        # Valid JSON whose content became a key name (a broken export of the sheet cell).
+        if isinstance(sheet_json, dict) and any('":' in key for key in sheet_json):
+            bad = next(key for key in sheet_json if '":' in key)
+            sheet_json, sheet_error = None, f"Sai cấu trúc: cả đoạn JSON bị biến thành tên của một key ('{_config_check_mask_text(bad[:60])}...')"
+        if sheet_text.strip() == log_text.strip():
+            row["status"] = "MATCH"
+        elif sheet_json is not None and isinstance(log_json, (dict, list)):
+            diffs = _config_check_diff(sheet_json, log_json)
+            if diffs and isinstance(current_json, type(log_json)):
+                # A difference the other print does not have was a space lost at a cut.
+                current_paths = {item["path"] for item in _config_check_diff(sheet_json, current_json)}
+                confirmed = [item for item in diffs if item["path"] not in current_paths
+                             and item["kind"] == "value" and _config_check_spaces_only(item["sheet"], item["log"])]
+                if confirmed:
+                    row["confirmed_by_get"] = [item["path"] for item in confirmed]
+                    diffs = [item for item in diffs if item not in confirmed]
+            if not diffs:
+                row["status"] = "MATCH"
+            elif all(item["kind"] == "value" and _config_check_spaces_only(item["sheet"], item["log"]) for item in diffs):
+                row["status"] = "MATCH_SPLIT_ARTIFACT"
+            else:
+                row["status"] = "DIFF"
+            row["detail"] = [_config_check_detail_text(item) for item in diffs]
+        elif not sheet_text.strip():
+            # An empty cell is not "use the build value": the sheet does not say what to expect.
+            row["status"] = "DIFF"
+            row["detail"] = ["Ô sheet trống, nhưng build có giá trị default: "
+                             + _config_check_mask_text(log_text[:200])]
+        elif sheet_json is None and isinstance(log_json, (dict, list)):
+            row["status"] = "SHEET_JSON_INVALID"
+            repaired, problems = _config_check_repair_sheet(sheet_text)
+            if repaired is None:
+                row["detail"] = [sheet_error]
+            else:
+                fixed = _config_check_diff(_config_check_json(repaired)[0], log_json)
+                lead = "Giá trị trên sheet không phải JSON hợp lệ: " + "; ".join(problems) + "."
+                if not fixed:
+                    row["fixed_matches"] = True
+                    row["detail"] = [lead + " Sửa lỗi này thì giá trị khớp với build."]
+                else:
+                    row["detail"] = [lead + " Sửa lỗi này rồi vẫn khác build:"] + [
+                        _config_check_detail_text(item) for item in fixed]
+        elif _config_check_spaces_only(sheet_text, log_text):
+            row["status"] = "MATCH_SPLIT_ARTIFACT"
+        else:
+            row["status"] = "DIFF"
+            row["detail"] = [f"sheet={_config_check_mask_text(sheet_text[:200])} | log={_config_check_mask_text(log_text[:200])}"]
+        if row["status"] in {"DIFF", "SHEET_JSON_INVALID"} and isinstance(log_json, (dict, list)):
+            row["log_json"] = log_json  # the build's value, offered as a download
+        results.append(row)
+    # A build value equal to (the start of) another config's value: probably assigned by mistake.
+    full_values = {key: _config_check_minify(item.get("current") if item.get("current") and not item.get("value")
+                                                else (item.get("defaultValue") or ""))
+                   for key, item in log_cfg.items()}
+    for row in results:
+        if row["status"] != "DIFF" or row["key"] not in log_cfg:
+            continue
+        own = _config_check_minify(log_cfg[row["key"]].get("defaultValue") or "")
+        if len(own) < 20:
+            continue
+        twins = [key for key, value in full_values.items()
+                 if key != row["key"] and value and (value == own or (log_cfg[row["key"]].get("truncated") and value.startswith(own)))]
+        if twins:
+            row["detail"].insert(0, f"Default của {row['key']} trong build giống hệt giá trị của {', '.join(twins)}: "
+                                    "có thể build đang gán nhầm config.")
+            continue
+        # Same shape as another config (same first key), while the sheet has another shape.
+        first_key = re.match(r'\{"([^"]+)"', own)
+        sheet_first = re.match(r'\{"([^"]+)"', _config_check_minify(sheet_values.get(row["key"], "")))
+        if first_key and (not sheet_first or sheet_first.group(1) != first_key.group(1)):
+            alike = [key for key, value in full_values.items()
+                     if key != row["key"] and value.startswith('{"' + first_key.group(1) + '"')]
+            if alike:
+                row["detail"].insert(0, f"Default của {row['key']} trong build có dạng giống {', '.join(alike)} "
+                                        f"(bắt đầu bằng \"{first_key.group(1)}\"), còn sheet thì khác hẳn: "
+                                        "có thể build đang gán nhầm config hoặc dùng dữ liệu cũ.")
+    for key in sorted(set(log_cfg) - set(sheet_values)):
+        results.append({"key": key, "status": "EXTRA_IN_BUILD", "detail": [], "from_android": False})
+    return results
+
+
+# Last Default Config results: the build's JSON is kept here (not sent with the results,
+# it can hold api keys) until the page asks for one config's download.
+config_check_cache = {}
+config_check_cache_lock = threading.Lock()
+CONFIG_CHECK_CACHE_SIZE = 8
+
+
+@app.post('/api/config-check')
+def api_config_check():
+    """Default Config tab: RemoteConfig defaults printed by the game vs the config sheet."""
+    log_file = request.files.get('log_file')
+    if log_file is None or not log_file.filename:
+        return jsonify({'success': False, 'error': 'Select the game log.'})
+    platform_name = "ios" if str(request.form.get('platform', '')).lower() == "ios" else "android"
+    sheet_file = request.files.get('sheet_file')
+    if sheet_file is not None and sheet_file.filename:
+        sheet_text = sheet_file.read().decode('utf-8-sig', errors='replace')
+        sheet_name = sheet_file.filename
+    else:
+        sheet_text = request.form.get('sheet_text', '')
+        sheet_name = 'pasted'
+    if not sheet_text.strip():
+        return jsonify({'success': False, 'error': 'Select the sheet file or paste the sheet.'})
+    try:
+        log_cfg = parse_config_check_log(log_file.read().decode('utf-8', errors='replace'))
+        if not log_cfg:
+            return jsonify({'success': False, 'error': 'No RemoteConfig values found in the log '
+                            '(expected [[Firebase,RemoteConfig]] ...->_LogConfigs lines). Use the _full.log of a game start.'})
+        sheet = parse_config_check_sheet(sheet_text, platform_name)
+        if not sheet["values"]:
+            return jsonify({'success': False, 'error': 'No configs found in the sheet.'})
+        results = compare_config_check(log_cfg, sheet["values"], sheet["fallback"])
+    except Exception as exc:
+        # Never log the sheet or log content: it can hold api keys.
+        logging.error("Default Config check failed: %s", exc.__class__.__name__)
+        return jsonify({'success': False, 'error': f'Config check failed: {exc.__class__.__name__}'})
+    token = uuid.uuid4().hex
+    downloads = {}
+    for row in results:
+        log_json = row.pop("log_json", None)
+        row["has_log_json"] = log_json is not None
+        if log_json is not None:
+            downloads[row["key"]] = json.dumps(log_json, ensure_ascii=False, separators=(",", ":"))
+    with config_check_cache_lock:
+        config_check_cache[token] = downloads
+        while len(config_check_cache) > CONFIG_CHECK_CACHE_SIZE:
+            config_check_cache.pop(next(iter(config_check_cache)))
+    return jsonify({
+        'success': True,
+        'platform': platform_name,
+        'token': token,
+        'log_filename': log_file.filename,
+        'log_count': len(log_cfg),
+        'sheet_name': sheet_name,
+        'sheet_count': len(sheet["values"]),
+        'sheet_column': sheet["column"],
+        'fallback_count': len(sheet["fallback"]),
+        'results': results,
+    })
+
+
+@app.post('/api/config-check/log-json')
+def api_config_check_log_json():
+    """The build's value of one config (minified JSON), for the Download button."""
+    with config_check_cache_lock:
+        downloads = config_check_cache.get(request.form.get('token', ''))
+    if downloads is None:
+        return jsonify({'success': False, 'error': 'Run the check again: this result is no longer kept.'})
+    value = downloads.get(request.form.get('key', ''))
+    if value is None:
+        return jsonify({'success': False, 'error': 'No JSON from the build for this config.'})
+    return jsonify({'success': True, 'json': value})
+
+
 @app.post('/api/dependencies-log/start')
 def start_dependencies_log():
     """Run the SDK Check engine on the given rows; clear=1 restarts it."""
     payload = request.get_json(silent=True) or {}
     sdk_text = str(payload.get("sdk_text") or "")
     clear = str(payload.get("clear") or "").lower() in {"1", "true", "yes"}
+    # Only an explicit clear (new analysis / Restart log check) or a stopped
+    # engine restarts it. A live refresh never does: another page (a second
+    # window, an old tab) polling other rows must not wipe the versions this
+    # check already read from the game log.
     with lock:
-        restart = clear or not sdk_check_active or dependencies_log_state.get("sdk_text") != sdk_text
+        restart = clear or not sdk_check_active or not dependencies_log_state.get("sdk_text")
     if restart and sdk_text.strip():
         sdk_check({"text": sdk_text})
         with lock:
             dependencies_log_state["sdk_text"] = sdk_text
     return get_dependencies_log_status()
+
+
+@app.get('/api/dependencies-log/platform')
+def get_dependencies_log_platform():
+    """Platform selected in EventInspector; the Dependencies tab follows it."""
+    with lock:
+        return jsonify({"platform": active_platform})
 
 
 @app.get('/api/dependencies-log/status')

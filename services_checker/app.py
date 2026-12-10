@@ -649,6 +649,27 @@ def _is_skip_value(value):
 NOT_CHECKED_AUTO = {"gitlab"}
 
 
+_PODFILE_POD_LINE = re.compile(r"""^\s*pod\s+['"]([^'"]+)['"]\s*(?:,\s*['"]([^'"]+)['"])?""")
+
+
+def parse_podfile_pods(podfile_text):
+    """Every `pod 'Name', 'version'` of a Podfile as a Dependencies report:
+    {"found": {"pod:Name": [version, ...]}, "modules": [], "pods": count}.
+    Comments are skipped; CocoaPods operators (~>, >=, =) are dropped."""
+    found = {}
+    for line in str(podfile_text or "").splitlines():
+        if line.strip().startswith("#"):
+            continue
+        match = _PODFILE_POD_LINE.match(line.split("#", 1)[0])
+        if not match:
+            continue
+        version = re.sub(r"^[~><=!\s]+", "", (match.group(2) or "").strip()).strip()
+        versions = found.setdefault("pod:" + match.group(1).strip(), [])
+        if version and version not in versions:
+            versions.append(version)
+    return {"found": found, "modules": [], "pods": len(found)}
+
+
 def _dependency_expected_rows(expected_text):
     """Parse expected lines copied from the test-case sheet.
 
@@ -782,6 +803,7 @@ def fetch_dependencies_init(sdk_text, main_url=None, timeout=4, clear=False):
         result["error"] = f"Could not read the game log: {exc}"
         return result
     result["active"] = bool(payload.get("active"))
+    result["platform"] = str(payload.get("platform") or "")
     result["paused"] = bool(payload.get("paused"))
     result["connected"] = [str(name) for name in payload.get("connected") or []]
     rank = {"FAILED": 0, "PASSED": 1, "CHECKING": 2}
@@ -823,12 +845,13 @@ def _lookup_dependency_value(source, report, apk):
         return "Dependencies", versions
     if report is None:
         return None
+    label = "Podfile" if source.startswith("pod:") else "Dependencies"
     versions = []
     for artifact in source.split("|"):
         for version in found.get(artifact.strip(), []):
             if version not in versions:
                 versions.append(version)
-    return "Dependencies", versions
+    return label, versions
 
 
 def _dependency_init(name, init):
@@ -859,7 +882,13 @@ def combine_dependency_status(file_status, init):
     return init_status or ""
 
 
-def compare_dependencies_report(report, expected_text, mapping, apk=None, init=None, include_inplay_audio=True):
+# iOS sheet: only "SDK Check" (game log) and "Checker" (Podfile) rows are checked;
+# other Auto values (BrightSDK, Gitlab, Game, ...) stay empty like Gitlab rows.
+IOS_CHECKED_AUTO = {"sdk check", "checker", "podfile"}
+
+
+def compare_dependencies_report(report, expected_text, mapping, apk=None, init=None, include_inplay_audio=True,
+                                checked_autos=None, skip_unmapped=False):
     """One result per expected row (sheet row), with a check per filled column.
 
     Sources: Gradle libraries ("group:artifact") and local modules ("module:")
@@ -874,6 +903,8 @@ def compare_dependencies_report(report, expected_text, mapping, apk=None, init=N
     for row_id, name, values, auto in _dependency_expected_rows(expected_text):
         checks = []
         if str(auto or "").strip().casefold() in NOT_CHECKED_AUTO:
+            continue
+        if checked_autos is not None and str(auto or "").strip().casefold() not in checked_autos:
             continue
         if not include_inplay_audio and _is_inplay_audio_row(name):
             # The game has no in-play / audio ads: NOT TEST, every other column N/A, no comment.
@@ -900,7 +931,9 @@ def compare_dependencies_report(report, expected_text, mapping, apk=None, init=N
                     continue
                 source = entry.get(column, "")
                 if not source:
-                    if not _is_init_row(auto):
+                    # iOS: only what the Podfile preset lists is checked; a
+                    # value with no pod is left as is (no NO MAPPING).
+                    if not _is_init_row(auto) and not skip_unmapped:
                         checks.append({"column": label, "source": "", "artifact": "", "expected": expected,
                                        "actual": "", "status": "NO MAPPING"})
                     continue
@@ -1447,14 +1480,28 @@ HTML_TEMPLATE = """
                 <div class="flex items-center justify-between gap-4 flex-wrap mb-4">
                     <h2 class="text-xl font-semibold text-gray-700 mb-0">Dependencies check</h2>
                     <div class="flex items-center gap-3 flex-wrap">
-                        <label for="dependencies-check-preset" class="text-sm font-semibold text-gray-700">Saved Check List:</label>
-                        <select id="dependencies-check-preset" class="border border-gray-300 rounded-md px-3 py-2 text-sm bg-white min-w-[220px]">
-                            <option value="">Manual input</option>
+                        <label for="dependencies-platform" class="text-sm font-semibold text-gray-700">Platform:</label>
+                        <select id="dependencies-platform" class="border border-gray-300 rounded-md px-3 py-2 text-sm bg-white" disabled title="Follows the Platform selected in EventInspector">
+                            <option value="android">Android</option>
+                            <option value="ios">iOS</option>
                         </select>
-                        <button id="reload-dependencies-check-presets" type="button" class="button button-secondary text-sm py-2 px-3">Reload</button>
+                        <label for="dependencies-check-preset" class="text-sm font-semibold text-gray-700">Saved Check List:</label>
+                        <span data-dependencies-platform="android" class="flex items-center gap-3">
+                            <select id="dependencies-check-preset" class="border border-gray-300 rounded-md px-3 py-2 text-sm bg-white min-w-[220px]">
+                                <option value="">Manual input</option>
+                            </select>
+                            <button id="reload-dependencies-check-presets" type="button" class="button button-secondary text-sm py-2 px-3">Reload</button>
+                        </span>
+                        <span data-dependencies-platform="ios" class="flex items-center gap-3 hidden">
+                            <select id="dependencies-ios-check-preset" class="border border-gray-300 rounded-md px-3 py-2 text-sm bg-white min-w-[220px]">
+                                <option value="">Manual input</option>
+                            </select>
+                            <button id="reload-dependencies-ios-check-presets" type="button" class="button button-secondary text-sm py-2 px-3">Reload</button>
+                        </span>
                     </div>
                 </div>
                 <form id="dependencies-upload-form" method="post" action="/analyze_dependencies" enctype="multipart/form-data">
+                    <div data-dependencies-platform="android">
                     <div class="mb-4">
                         <label for="dependencies_file_scan" class="block text-sm font-medium text-gray-700 mb-1">Gradle dependencies report (android_gradle_dependencies.txt):</label>
                         <input type="file" name="dependencies_file" id="dependencies_file_scan" class="file-input" accept=".txt,.log,text/plain">
@@ -1462,6 +1509,13 @@ HTML_TEMPLATE = """
                     <div class="mb-4">
                         <label for="dependencies_apk_file" class="block text-sm font-medium text-gray-700 mb-1">APK (optional - checks Meta-INF versions, Manifest SDK values, AppMetrica Unity and permissions):</label>
                         <input type="file" name="apk_file" id="dependencies_apk_file" class="file-input" accept=".apk">
+                    </div>
+                    </div>
+                    <div data-dependencies-platform="ios" class="hidden">
+                    <div class="mb-4">
+                        <label for="dependencies_podfile_file" class="block text-sm font-medium text-gray-700 mb-1">Podfile (rows marked "Checker" are read from it, rows marked "SDK Check" from the game log; other rows stay empty):</label>
+                        <input type="file" name="podfile_file" id="dependencies_podfile_file" class="file-input">
+                    </div>
                     </div>
                     <div class="mb-4">
                         <label class="inline-flex items-center gap-2 text-sm text-gray-700">
@@ -1471,7 +1525,7 @@ HTML_TEMPLATE = """
                     </div>
                     <div class="mb-4">
                         <label class="inline-flex items-center gap-2 text-sm text-gray-700">
-                            <input type="checkbox" name="include_inplay_audio" id="dependencies_include_inplay_audio" value="1" checked>
+                            <input type="checkbox" name="include_inplay_audio" id="dependencies_include_inplay_audio" value="1">
                             Game has Inplay ads + Audio ads (Adverty, Gadsme, AudioMob, Odeeo) - untick for a game without them: these rows become NOT TEST, other columns N/A
                         </label>
                     </div>
@@ -1599,6 +1653,7 @@ HTML_TEMPLATE = """
             { selectId: 'podfile-build-check-preset', reloadId: 'reload-podfile-build-check-presets', presetKey: 'podfile_presets', platform: 'ios', inputId: 'podfile_expected_versions' },
             { selectId: 'manifest-check-preset', reloadId: 'reload-manifest-check-presets', presetKey: 'manifest_presets', platform: 'android', inputId: null },
             { selectId: 'dependencies-check-preset', reloadId: 'reload-dependencies-check-presets', presetKey: 'dependencies_presets', platform: 'android', inputId: 'dependencies_expected_versions' },
+            { selectId: 'dependencies-ios-check-preset', reloadId: 'reload-dependencies-ios-check-presets', presetKey: 'dependencies_ios_presets', platform: 'ios', inputId: 'dependencies_expected_versions' },
         ];
         const dependenciesUploadForm = document.getElementById('dependencies-upload-form');
         const dependenciesUploadSection = document.getElementById('dependencies-upload-section');
@@ -1614,9 +1669,58 @@ HTML_TEMPLATE = """
         const dependenciesRestartLogButton = document.getElementById('dependencies-restart-log');
         const dependenciesFinishLogButton = document.getElementById('dependencies-finish-log');
         let dependenciesExpectedText = '';
-        let dependenciesIncludeInplayAudio = true;
+        let dependenciesIncludeInplayAudio = false;
+        // Android: gradle report + APK; iOS: Podfile. Same rows, log check and Copy.
+        const dependenciesPlatformSelect = document.getElementById('dependencies-platform');
+        let dependenciesPlatform = 'android';
+        let dependenciesResultPlatform = 'android';
+        function applyDependenciesPlatform(platform, clearRows) {
+            dependenciesPlatform = platform === 'ios' ? 'ios' : 'android';
+            if (dependenciesPlatformSelect) dependenciesPlatformSelect.value = dependenciesPlatform;
+            document.querySelectorAll('[data-dependencies-platform]').forEach(element => {
+                element.classList.toggle('hidden', element.dataset.dependenciesPlatform !== dependenciesPlatform);
+            });
+            try { localStorage.setItem('dependenciesPlatform', dependenciesPlatform); } catch (e) {}
+            if (!clearRows) return;
+            // The other platform's list must not stay in the box.
+            const otherSelect = document.getElementById(dependenciesPlatform === 'ios' ? 'dependencies-check-preset' : 'dependencies-ios-check-preset');
+            if (otherSelect) otherSelect.value = '';
+            const ownSelect = document.getElementById(dependenciesPlatform === 'ios' ? 'dependencies-ios-check-preset' : 'dependencies-check-preset');
+            const input = document.getElementById('dependencies_expected_versions');
+            if (input) input.value = '';
+            if (ownSelect && ownSelect.value) restoreSelectedBuildCheckPreset(ownSelect.id);
+        }
+        if (dependenciesPlatformSelect) {
+            dependenciesPlatformSelect.addEventListener('change', () => applyDependenciesPlatform(dependenciesPlatformSelect.value, true));
+        }
+        try { applyDependenciesPlatform(localStorage.getItem('dependenciesPlatform') || 'android', false); } catch (e) {}
         let dependenciesLogTimer = null;
         let lastDependenciesResult = null;
+
+        // The platform is the one selected in EventInspector (it owns the
+        // devices): the select only shows it. Outside EventInspector there is
+        // no platform to follow and the select stays manual.
+        async function syncDependenciesPlatform() {
+            try {
+                const response = await fetch('/dependencies_log/platform', { cache: 'no-store' });
+                const data = await response.json();
+                if (!data.platform) {
+                    if (dependenciesPlatformSelect) dependenciesPlatformSelect.disabled = false;
+                    return;
+                }
+                if (dependenciesPlatformSelect) dependenciesPlatformSelect.disabled = true;
+                if (data.platform === dependenciesPlatform) return;
+                applyDependenciesPlatform(data.platform, true);
+                // Results of the other platform are not valid any more.
+                stopDependenciesLogPolling();
+                lastDependenciesResult = null;
+                if (dependenciesOutputDiv) dependenciesOutputDiv.innerHTML = '';
+            } catch (error) {
+                console.warn('Platform sync failed:', error);
+            }
+        }
+        syncDependenciesPlatform();
+        setInterval(syncDependenciesPlatform, 3000);
 
         const tabApkAnalyzer = document.getElementById('tab-apk-analyzer');
         const tabGradleVerifier = document.getElementById('tab-gradle-verifier');
@@ -1677,6 +1781,8 @@ HTML_TEMPLATE = """
 
         function applyBuildCheckPreset(control, preset) {
             if (!control.inputId) return;
+            // Dependencies check: only the list of the chosen platform fills the box.
+            if (control.inputId === 'dependencies_expected_versions' && control.platform !== dependenciesPlatform) return;
             const input = document.getElementById(control.inputId);
             if (input) input.value = presetLines((preset || {}).lines);
         }
@@ -2012,7 +2118,7 @@ HTML_TEMPLATE = """
                 } else if (check.status === 'FAILED') {
                     if (check.column === 'Permission') parts.push('Permission not found in APK');
                     else if (String(check.expected).toLowerCase() === 'removed') parts.push(`${check.column}: still present ${check.actual} (expected Removed)`);
-                    else if (check.actual === 'Not found') parts.push(`${check.column}: not found in ${check.source === 'APK' ? 'APK' : 'dependencies'} (expected ${check.expected})`);
+                    else if (check.actual === 'Not found') parts.push(`${check.column}: not found in ${check.source === 'APK' ? 'APK' : (check.source === 'Podfile' ? 'Podfile' : 'dependencies')} (expected ${check.expected})`);
                     else parts.push(`${check.column}: found ${check.actual}, expected ${check.expected}`);
                 }
             });
@@ -2032,6 +2138,26 @@ HTML_TEMPLATE = """
             return parts.join('; ');
         }
 
+        // A version already read from the game log stays: a live refresh that
+        // comes back CHECKING (engine restarted, logs cleared, device briefly
+        // gone) does not turn a PASSED/FAILED column back into CHECKING. Only
+        // a new analysis or "Restart log check" starts the rows over.
+        function keepDependencyInitResults(previous, next) {
+            if (!previous || !next) return next || previous;
+            const before = new Map((previous.checks || []).map(check => [check.column, check]));
+            const checks = (next.checks || []).map(check => {
+                const old = before.get(check.column);
+                return (check.status === 'CHECKING' && old && old.status !== 'CHECKING') ? old : check;
+            });
+            (previous.checks || []).forEach(check => {
+                if (!checks.some(item => item.column === check.column)) checks.push(check);
+            });
+            const statuses = new Set(checks.map(check => check.status));
+            if (!statuses.size) return next;
+            const status = statuses.has('FAILED') ? 'FAILED' : (statuses.has('CHECKING') ? 'CHECKING' : 'PASSED');
+            return { status, checks };
+        }
+
         function stopDependenciesLogPolling() {
             if (dependenciesLogTimer) clearTimeout(dependenciesLogTimer);
             dependenciesLogTimer = null;
@@ -2044,6 +2170,7 @@ HTML_TEMPLATE = """
             const formData = new FormData();
             formData.append('expected_versions', dependenciesExpectedText);
             if (dependenciesIncludeInplayAudio) formData.append('include_inplay_audio', '1');
+            formData.append('platform', dependenciesResultPlatform);
             if (clear) formData.append('clear', '1');
             try {
                 const response = await fetch('/dependencies_log/results', { method: 'POST', body: formData });
@@ -2053,7 +2180,7 @@ HTML_TEMPLATE = """
                 lastDependenciesResult.results = (lastDependenciesResult.results || []).map(row => {
                     const key = row.id + '|' + row.name;
                     if (!updated.has(key) || row.init_finished || row.skipped || row.excluded) return row;
-                    const init = updated.get(key);
+                    const init = clear ? updated.get(key) : keepDependencyInitResults(row.init, updated.get(key));
                     return Object.assign({}, row, { init, status: combineDependencyStatus(row.file_status, init) });
                 });
                 lastDependenciesResult.sdk_log = data.sdk_log;
@@ -2100,7 +2227,7 @@ HTML_TEMPLATE = """
             rows.forEach(row => { if (row.init) initCounts[row.init.status] = (initCounts[row.init.status] || 0) + 1; });
             const source = [data.project, data.configuration].filter(Boolean).join(' ');
             const files = [];
-            if (data.filename) files.push(`<strong>${escapeHtml(data.filename)}</strong>` + (source ? ` (${escapeHtml(source)}, ${escapeHtml(data.library_count)} libraries)` : ''));
+            if (data.filename) files.push(`<strong>${escapeHtml(data.filename)}</strong>` + (source ? ` (${escapeHtml(source)}, ${escapeHtml(data.library_count)} libraries)` : (data.platform === 'ios' ? ` (${escapeHtml(data.library_count)} pods)` : '')));
             if (data.sdk_log && !data.sdk_log.error) files.push('<strong>Game log</strong>');
             if (data.apk_filename) files.push(`<strong>${escapeHtml(data.apk_filename)}</strong>` + (data.apk_package ? ` (${escapeHtml(data.apk_package)})` : ''));
             dependenciesSummaryDiv.innerHTML =
@@ -2110,7 +2237,9 @@ HTML_TEMPLATE = """
                     ? `<span class="status-strange">Game log: ${escapeHtml(data.sdk_log.error)}</span><br>`
                     : `Game log: ${(data.sdk_log.connected || []).length ? 'watching ' + escapeHtml(data.sdk_log.connected.join(', ')) : '<span class="status-strange">no device connected</span>'}` +
                       (initCounts['CHECKING'] ? ' - open or reopen the game so the SDKs print their versions' : '') +
-                      (data.sdk_log.paused ? ' <span class="status-strange">(log is paused in the main window)</span>' : '') + '<br>' +
+                      (data.sdk_log.paused ? ' <span class="status-strange">(log is paused in the main window)</span>' : '') +
+                      (data.sdk_log.platform && data.sdk_log.platform !== (data.platform || 'android')
+                          ? ` <span class="status-failed">(EventInspector is on ${data.sdk_log.platform === 'ios' ? 'iOS' : 'Android'}: switch its Platform to ${data.platform === 'ios' ? 'iOS' : 'Android'} for this log check)</span>` : '') + '<br>' +
                       `Init: <span class="status-passed">PASSED ${initCounts['PASSED']}</span> · <span class="status-failed">FAILED ${initCounts['FAILED']}</span> · <span class="status-info">CHECKING ${initCounts['CHECKING']}</span><br>`) : '') +
                 `<span class="status-passed">PASSED ${counts['PASSED']}</span> · ` +
                 `<span class="status-failed">FAILED ${counts['FAILED']}</span> · ` +
@@ -2221,13 +2350,27 @@ HTML_TEMPLATE = """
                 dependenciesOutputDiv.innerHTML = '';
                 stopDependenciesLogPolling();
                 const formData = new FormData(dependenciesUploadForm);
-                const hasReport = document.getElementById('dependencies_file_scan').files.length > 0;
-                const hasApk = document.getElementById('dependencies_apk_file').files.length > 0;
+                const platform = dependenciesPlatform;
+                formData.set('platform', platform);
                 const useLog = document.getElementById('dependencies_use_sdk_log').checked;
-                if (!hasReport && !hasApk && !useLog) {
-                    hideSpinner(dependenciesSpinner);
-                    showMessage('Select a dependencies file, an APK, or both.', 'error');
-                    return;
+                if (platform === 'ios') {
+                    // Only the iOS file goes with an iOS check.
+                    formData.delete('dependencies_file');
+                    formData.delete('apk_file');
+                    if (!document.getElementById('dependencies_podfile_file').files.length && !useLog) {
+                        hideSpinner(dependenciesSpinner);
+                        showMessage('Select a Podfile, or tick the game log check.', 'error');
+                        return;
+                    }
+                } else {
+                    formData.delete('podfile_file');
+                    const hasReport = document.getElementById('dependencies_file_scan').files.length > 0;
+                    const hasApk = document.getElementById('dependencies_apk_file').files.length > 0;
+                    if (!hasReport && !hasApk && !useLog) {
+                        hideSpinner(dependenciesSpinner);
+                        showMessage('Select a dependencies file, an APK, or both.', 'error');
+                        return;
+                    }
                 }
                 try {
                     const response = await fetch('/analyze_dependencies', { method: 'POST', body: formData });
@@ -2235,6 +2378,7 @@ HTML_TEMPLATE = """
                     hideSpinner(dependenciesSpinner);
                     if (data.success) {
                         lastDependenciesResult = data;
+                        dependenciesResultPlatform = platform;
                         dependenciesExpectedText = String(formData.get('expected_versions') || '');
                         dependenciesIncludeInplayAudio = formData.get('include_inplay_audio') === '1';
                         renderDependenciesResults();
@@ -2716,7 +2860,7 @@ HTML_TEMPLATE = """
                 if(manifestMetadataOutputDiv) manifestMetadataOutputDiv.innerHTML = '';
             } else if (mode === 'dependencies-check') {
                 if(dependenciesUploadForm) dependenciesUploadForm.reset();
-                restoreSelectedBuildCheckPreset('dependencies-check-preset');
+                restoreSelectedBuildCheckPreset(dependenciesPlatform === 'ios' ? 'dependencies-ios-check-preset' : 'dependencies-check-preset');
                 stopDependenciesLogPolling();
                 lastDependenciesResult = null;
                 if(dependenciesUploadSection) dependenciesUploadSection.classList.remove('hidden');
@@ -2784,6 +2928,10 @@ GRADLE_LIB_MAPPING_FILENAME = "gradle_lib_mapping.json"
 PODFILE_LIB_MAPPING_FILENAME = "podfile_lib_mapping.json"
 DEPENDENCIES_CHECK_PRESETS_FILENAME = "dependencies_check_presets.json"
 DEPENDENCIES_LIB_MAPPING_FILENAME = "dependencies_lib_mapping.json"
+# iOS Dependencies check: its own presets/mapping (copied from the Podfile and
+# SDK Check presets), so those tabs can change or go away without touching it.
+DEPENDENCIES_IOS_CHECK_PRESETS_FILENAME = "dependencies_ios_check_presets.json"
+DEPENDENCIES_IOS_LIB_MAPPING_FILENAME = "dependencies_ios_lib_mapping.json"
 
 # Presets are live data. The Service Checker always refreshes these files when
 # its page starts, and the Reload buttons repeat the same operation. `main` is
@@ -2805,12 +2953,14 @@ SERVICES_CHECKER_PRESET_FILENAMES = (
     PODFILE_CHECK_PRESETS_FILENAME,
     MANIFEST_CHECK_PRESETS_FILENAME,
     DEPENDENCIES_CHECK_PRESETS_FILENAME,
+    DEPENDENCIES_IOS_CHECK_PRESETS_FILENAME,
 )
 SERVICES_CHECKER_REMOTE_DATA_FILENAMES = (
     *SERVICES_CHECKER_PRESET_FILENAMES,
     GRADLE_LIB_MAPPING_FILENAME,
     PODFILE_LIB_MAPPING_FILENAME,
     DEPENDENCIES_LIB_MAPPING_FILENAME,
+    DEPENDENCIES_IOS_LIB_MAPPING_FILENAME,
 )
 
 # Keep the payload returned by the most recent successful Git refresh in
@@ -2945,7 +3095,8 @@ def _fetch_remote_preset(filename, revision=None):
                 raise ValueError("gradle_mapping_must_contain_group_artifact_entries")
             if filename == PODFILE_LIB_MAPPING_FILENAME and not _normalize_podfile_lib_mapping(decoded):
                 raise ValueError("podfile_mapping_must_contain_pod_entries")
-            if filename == DEPENDENCIES_LIB_MAPPING_FILENAME and not _normalize_dependencies_lib_mapping(decoded):
+            if (filename in {DEPENDENCIES_LIB_MAPPING_FILENAME, DEPENDENCIES_IOS_LIB_MAPPING_FILENAME}
+                    and not _normalize_dependencies_lib_mapping(decoded)):
                 raise ValueError("dependencies_mapping_must_contain_group_artifact_entries")
             return payload, branch
         except Exception as exc:
@@ -3099,6 +3250,10 @@ def _load_dependencies_check_presets():
     return _load_preset_file(DEPENDENCIES_CHECK_PRESETS_FILENAME, "android")
 
 
+def _load_dependencies_ios_check_presets():
+    return _load_preset_file(DEPENDENCIES_IOS_CHECK_PRESETS_FILENAME, "ios")
+
+
 def _normalize_dependencies_lib_mapping(payload):
     """Return name -> {"adapter": "group:artifact", "native": ...} from JSON.
 
@@ -3120,7 +3275,9 @@ def _normalize_dependencies_lib_mapping(payload):
             artifact = str(raw_value.get(column) or "").strip()
             # "a:b|c:d": the same library published under another name (renamed artifact).
             is_artifacts = artifact and all(part.strip().count(":") == 1 for part in artifact.split("|"))
-            if artifact == "skip" or artifact.startswith(("apk:", "manifest:", "module:")) or is_artifacts:
+            # "pod:Name" (or "pod:a|pod:b"): a CocoaPods pod of the iOS Podfile.
+            is_pods = artifact and all(part.strip().startswith("pod:") and len(part.strip()) > 4 for part in artifact.split("|"))
+            if artifact == "skip" or artifact.startswith(("apk:", "manifest:", "module:")) or is_artifacts or is_pods:
                 entry[column] = artifact
         # "init": columns also checked from the game log although the sheet row
         # is not marked "SDK Check" (e.g. a MAX adapter the log reports).
@@ -3132,16 +3289,18 @@ def _normalize_dependencies_lib_mapping(payload):
     return mapping
 
 
-def _load_dependencies_lib_mapping():
-    """Load the latest remote Dependencies mapping, with cache and offline fallback."""
+def _load_dependencies_lib_mapping(platform="android"):
+    """Load the latest remote Dependencies mapping (Android, or the iOS one),
+    with cache and offline fallback."""
+    filename = DEPENDENCIES_IOS_LIB_MAPPING_FILENAME if platform == "ios" else DEPENDENCIES_LIB_MAPPING_FILENAME
     payload_candidates = []
-    live_payload = _live_remote_preset_payloads.get(DEPENDENCIES_LIB_MAPPING_FILENAME)
+    live_payload = _live_remote_preset_payloads.get(filename)
     if live_payload is not None:
         try:
             payload_candidates.append(json.loads(live_payload.decode("utf-8")))
         except (UnicodeDecodeError, json.JSONDecodeError):
             pass
-    for path in _preset_file_candidates(DEPENDENCIES_LIB_MAPPING_FILENAME):
+    for path in _preset_file_candidates(filename):
         try:
             with open(path, "r", encoding="utf-8") as handle:
                 payload_candidates.append(json.load(handle))
@@ -3345,6 +3504,7 @@ def get_build_check_presets_final():
     podfile_presets = _load_podfile_check_presets()
     manifest_presets = _load_manifest_check_presets()
     dependencies_presets = _load_dependencies_check_presets()
+    dependencies_ios_presets = _load_dependencies_ios_check_presets()
     loaded_preset_files = _preset_file_metadata()
     if len(refreshed) == len(SERVICES_CHECKER_REMOTE_DATA_FILENAMES):
         source = 'github'
@@ -3367,6 +3527,7 @@ def get_build_check_presets_final():
         'podfile_presets': podfile_presets,
         'manifest_presets': manifest_presets,
         'dependencies_presets': dependencies_presets,
+        'dependencies_ios_presets': dependencies_ios_presets,
     })
 
 @app.route('/get_keystore_config') # New endpoint
@@ -3489,10 +3650,30 @@ def _dependencies_init_summary(init):
     return {
         'active': init['active'],
         'paused': init.get('paused', False),
+        'platform': init.get('platform', ''),
         'devices': init['devices'],
         'connected': init['connected'],
         'error': init['error'],
     }
+
+
+def fetch_main_platform(main_url=None, timeout=2):
+    """Platform selected in EventInspector ("android"/"ios"), or "" outside it."""
+    base = (main_url or os.environ.get("EVENTINSPECTOR_MAIN_URL") or "").rstrip("/")
+    if not base:
+        return ""
+    try:
+        response = requests.get(f"{base}/api/dependencies-log/platform", timeout=timeout)
+        response.raise_for_status()
+        platform = str((response.json() or {}).get("platform") or "").lower()
+    except Exception:
+        return ""
+    return platform if platform in {"android", "ios"} else ""
+
+
+@app.route('/dependencies_log/platform', methods=['GET'])
+def dependencies_log_platform():
+    return jsonify({'platform': fetch_main_platform()})
 
 
 @app.route('/dependencies_log/results', methods=['POST'])
@@ -3501,7 +3682,7 @@ def dependencies_log_results():
     expected_text = request.form.get('expected_versions', '')
     clear = request.form.get('clear', '') in {'1', 'true'}
     include_inplay_audio = request.form.get('include_inplay_audio', '') in {'1', 'true', 'on'}
-    mapping = _load_dependencies_lib_mapping()
+    mapping = _load_dependencies_lib_mapping(_dependencies_platform(request.form))
     init = fetch_dependencies_init(dependencies_init_sdk_text(expected_text, mapping, include_inplay_audio), clear=clear)
     rows = []
     for row_id, name, values, auto in _dependency_expected_rows(expected_text):
@@ -3512,9 +3693,17 @@ def dependencies_log_results():
     return jsonify({'success': True, 'rows': rows, 'sdk_log': _dependencies_init_summary(init)})
 
 
+def _dependencies_platform(form):
+    return "ios" if str(form.get('platform', '')).strip().lower() == "ios" else "android"
+
+
 @app.route('/analyze_dependencies', methods=['POST'])
 def analyze_dependencies():
-    """Check a `gradle dependencies` report and/or an APK against the expected rows."""
+    """Check a `gradle dependencies` report and/or an APK (Android), or a
+    Podfile (iOS), against the expected rows."""
+    platform = _dependencies_platform(request.form)
+    if platform == "ios":
+        return _analyze_dependencies_ios()
     dependencies_file = request.files.get('dependencies_file')
     apk_file = request.files.get('apk_file')
     has_report = dependencies_file is not None and dependencies_file.filename != ''
@@ -3545,8 +3734,10 @@ def analyze_dependencies():
             apk = collect_apk_check_data(apk_path)
         include_inplay_audio = request.form.get('include_inplay_audio', '') in {'1', 'true', 'on'}
         mapping = _load_dependencies_lib_mapping()
+        # A new analysis is a new game: restart the log check so versions read
+        # from the previous game (e.g. its Crashlytics) are not shown again.
         init = (
-            fetch_dependencies_init(dependencies_init_sdk_text(expected_text, mapping, include_inplay_audio))
+            fetch_dependencies_init(dependencies_init_sdk_text(expected_text, mapping, include_inplay_audio), clear=True)
             if use_sdk_log else None
         )
         results = compare_dependencies_report(report, expected_text, mapping, apk, init, include_inplay_audio)
@@ -3579,6 +3770,53 @@ def analyze_dependencies():
                 os.remove(apk_path)
             except OSError as exc:
                 logger.error(f"Error removing temp APK {apk_path}: {exc}")
+
+
+def _analyze_dependencies_ios():
+    """iOS: Podfile rows (source Podfile) + "SDK Check" rows from the game log,
+    with the iOS presets/mapping (dependencies_ios_*.json)."""
+    podfile = request.files.get('podfile_file')
+    has_podfile = podfile is not None and podfile.filename != ''
+    use_sdk_log = request.form.get('use_sdk_log', '') in {'1', 'true', 'on'}
+    if not has_podfile and not use_sdk_log:
+        return jsonify({'success': False, 'error': 'Select a Podfile, or tick the game log check.'})
+    expected_text = request.form.get('expected_versions', '')
+    try:
+        report = None
+        if has_podfile:
+            report = parse_podfile_pods(podfile.read().decode('utf-8', errors='replace'))
+            if not report['found']:
+                return jsonify({'success': False, 'error': "No pods found in the Podfile (expected lines like pod 'Name', '1.0')."})
+        include_inplay_audio = request.form.get('include_inplay_audio', '') in {'1', 'true', 'on'}
+        mapping = _load_dependencies_lib_mapping("ios")
+        init = (
+            fetch_dependencies_init(dependencies_init_sdk_text(expected_text, mapping, include_inplay_audio), clear=True)
+            if use_sdk_log else None
+        )
+        results = compare_dependencies_report(report, expected_text, mapping, None, init, include_inplay_audio,
+                                              checked_autos=IOS_CHECKED_AUTO, skip_unmapped=True)
+        return jsonify({
+            'success': True,
+            'platform': 'ios',
+            'filename': podfile.filename if has_podfile else '',
+            'apk_filename': '',
+            'apk_package': '',
+            'apk_error': '',
+            'configuration': '',
+            'project': '',
+            'library_count': len((report or {}).get('found') or {}),
+            'modules': [],
+            'extra_permissions': [],
+            'expected_rows': [
+                {'id': row_id, 'name': name}
+                for row_id, name, _values, _auto in _dependency_expected_rows(expected_text)
+            ],
+            'sdk_log': _dependencies_init_summary(init),
+            'results': results,
+        })
+    except Exception as e:
+        logger.error(f"Error processing iOS dependencies check: {e}", exc_info=True)
+        return jsonify({'success': False, 'error': f'An error occurred during the dependencies check: {str(e)}'})
 
 
 @app.route('/analyze_podfile', methods=['POST'])
