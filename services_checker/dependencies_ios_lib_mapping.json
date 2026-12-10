@@ -1,0 +1,44 @@
+{
+  "Adjust/AdjustGoogleOd": {
+    "native": "pod:Adjust/AdjustGoogleOdm"
+  },
+  "AppMetrica": {
+    "native": "pod:AppMetricaAnalytics"
+  },
+  "Ascendx": {
+    "adapter": "pod:AscendXLevelPlayV9Adapter"
+  },
+  "Ascendx - MAX": {
+    "adapter": "pod:AscendXMAXAdapter"
+  },
+  "Google UMP SDK": {
+    "native": "pod:GoogleUserMessagingPlatform"
+  },
+  "Kidoz": {
+    "adapter": "pod:KidozIronSourceAdapter",
+    "native": "pod:KidozSDK"
+  },
+  "Odeeo": {
+    "native": "pod:OdeeoSDK"
+  },
+  "Prado - MAX": {
+    "adapter": "pod:PradoApplovinAdapter"
+  },
+  "TaurusX": {
+    "native": "pod:TaurusxAdsSDK",
+    "adapter": "pod:TaurusxAdsSDK/IronSourceAdapter"
+  },
+  "TaurusX - MAX": {
+    "adapter": "pod:TaurusxAdsSDK/AppLovinAdapter"
+  },
+  "Voodoo": {
+    "adapter": "pod:IronSourceVoodooAdapter"
+  },
+  "Yeahmobi/ Maticoo": {
+    "adapter": "pod:ISzMaticooAdapter",
+    "native": "pod:zMaticoo"
+  },
+  "Yeahmobi/ Maticoo - MAX": {
+    "adapter": "pod:zMaticooMAXAdapter"
+  }
+}
