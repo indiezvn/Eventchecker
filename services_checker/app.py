@@ -1319,7 +1319,7 @@ HTML_TEMPLATE = """
         .dep-table th, .dep-table td { border-bottom: 1px solid #e5e7eb; padding: 0.4rem 0.5rem; text-align: left; vertical-align: top; }
         .dep-table th { background-color: #f9fafb; color: #374151; font-weight: 600; }
         .dep-table td:nth-child(2) { max-width: 20rem; overflow-wrap: anywhere; }
-        .dep-table td.dep-comment { max-width: 18rem; font-size: 0.78rem; color: #6b7280; white-space: pre-line; }
+        .dep-table td.dep-comment { max-width: 18rem; font-size: 0.78rem; color: #6b7280; }
         html.dark .dep-table td.dep-comment { color: #8b929d; }
         .dep-table th:nth-last-child(2), .dep-table td:nth-last-child(2) { white-space: nowrap; }
         .dep-table td.dep-artifact { color: #6b7280; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; }
@@ -1542,7 +1542,7 @@ HTML_TEMPLATE = """
                 <div id="dependencies-summary" class="mb-3 text-sm text-gray-600"></div>
                 <div class="flex items-center justify-between gap-3 flex-wrap mb-3">
                     <label class="inline-flex items-center gap-2 text-sm text-gray-700">
-                        <input type="checkbox" id="dependencies-failed-only"> Show only FAILED / NO MAPPING / CHECKING
+                        <input type="checkbox" id="dependencies-failed-only"> Show only FAILED / NO MAPPING
                     </label>
                     <button id="dependencies-finish-log" type="button" class="button button-secondary text-sm py-2 px-3 hidden" title="Stop waiting: SDKs still CHECKING did not print their version, mark their Init status FAILED">Finish log check</button>
                     <button id="dependencies-restart-log" type="button" class="button button-secondary text-sm py-2 px-3 hidden" title="Forget the versions seen so far and wait for the game log again">Restart log check</button>
@@ -2122,28 +2122,20 @@ HTML_TEMPLATE = """
                     else parts.push(`${check.column}: found ${check.actual}, expected ${check.expected}`);
                 }
             });
-            // The file checks (Adapter, Native...) on one line, the Init checks on the next.
-            const initParts = [];
             const init = row.init;
             if (init && init.status === 'FAILED') {
                 const failed = (init.checks || []).filter(check => check.status === 'FAILED');
-                if (!failed.length) initParts.push('Init: not found in game log');
+                if (!failed.length) parts.push('Init: not found in game log');
                 failed.forEach(check => {
                     const actual = String(check.actual || '');
-                    if (!actual || actual.toUpperCase() === 'NOT FOUND') initParts.push(`Init ${check.column}: not found in game log (expected ${check.expected})`);
-                    else if (actual.toUpperCase() === 'MISSING') initParts.push(`Init ${check.column}: adapter missing in game log`);
-                    else initParts.push(`Init ${check.column}: game log shows ${actual}, expected ${check.expected}`);
+                    if (!actual || actual.toUpperCase() === 'NOT FOUND') parts.push(`Init ${check.column}: not found in game log (expected ${check.expected})`);
+                    else if (actual.toUpperCase() === 'MISSING') parts.push(`Init ${check.column}: adapter missing in game log`);
+                    else parts.push(`Init ${check.column}: game log shows ${actual}, expected ${check.expected}`);
                 });
             } else if (init && init.status === 'CHECKING') {
-                initParts.push('Init: waiting for the game log');
+                parts.push('Init: waiting for the game log');
             }
-            return [parts.join('; '), initParts.join('; ')].filter(Boolean).map(text => '• ' + text).join('\\n');
-        }
-
-        // A sheet cell with a line break must be quoted in the copied block (TSV).
-        function sheetCell(text) {
-            const value = String(text || '');
-            return /["\\n\\t]/.test(value) ? '"' + value.split('"').join('""') + '"' : value;
+            return parts.join('; ');
         }
 
         // A version already read from the game log stays: a live refresh that
@@ -2214,7 +2206,7 @@ HTML_TEMPLATE = """
             const data = lastDependenciesResult || {};
             const rows = data.results || [];
             // CHECKING is not a result yet: its Status cell stays empty.
-            const line = row => (row.status === 'CHECKING' ? '' : row.status) + '\\t' + sheetCell(dependencyComment(row));
+            const line = row => (row.status === 'CHECKING' ? '' : row.status) + '\\t' + dependencyComment(row);
             const byKey = new Map(rows.map(row => [row.id + '|' + row.name, row]));
             // One line per expected row, in the sheet order of the preset; rows
             // this tab cannot check (e.g. Gitlab) stay empty.
@@ -2267,8 +2259,7 @@ HTML_TEMPLATE = """
                 return;
             }
             const failedOnly = dependenciesFailedOnly && dependenciesFailedOnly.checked;
-            // A row whose files passed but whose Init is still CHECKING (or FAILED) stays visible.
-            const visible = failedOnly ? rows.filter(row => row.status !== 'PASSED' || (row.init && row.init.status !== 'PASSED')) : rows;
+            const visible = failedOnly ? rows.filter(row => row.status !== 'PASSED') : rows;
             const columnCell = (row, label) => {
                 const check = (row.checks || []).find(item => item.column === label || (label === 'Adapter' && item.column === 'Permission'));
                 if (!check) {

@@ -57,7 +57,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 7
+RELEASE_SOURCE_BUILD = 8
 
 
 def _update_code(series, build):
@@ -7103,7 +7103,7 @@ def test_dependencies_check_report_and_presets() -> None:
         _assert(module.fetch_dependencies_init("x", "")["error"] or os.environ.get("EVENTINSPECTOR_MAIN_URL"),
                 "without the main app URL the init check must report an error, not crash")
         service_source = service_path.read_text(encoding="utf-8")
-        _assert("function dependencyComment(row)" in service_source and "'\\\\t' + sheetCell(dependencyComment(row))" in service_source,
+        _assert("function dependencyComment(row)" in service_source and "'\\\\t' + dependencyComment(row)" in service_source,
                 "Copy must give Status and Comment as two columns")
         # A Gradle row whose adapter the game log also reports (MAX health events).
         max_mapping = module._normalize_dependencies_lib_mapping({
@@ -7226,13 +7226,9 @@ def test_dependencies_check_report_and_presets() -> None:
         _assert('id="dependencies_include_inplay_audio" value="1">' in service_source
                 and "let dependenciesIncludeInplayAudio = false;" in service_source,
                 "Inplay + Audio must be unticked by default")
-        _assert("Show only FAILED / NO MAPPING / CHECKING" in service_source
-                and "row.status !== 'PASSED' || (row.init && row.init.status !== 'PASSED')" in service_source,
-                "the FAILED-only filter also keeps rows whose Init is still CHECKING")
         _assert("const init = clear ? updated.get(key) : keepDependencyInitResults(row.init, updated.get(key));"
                 in service_source, "a live refresh must keep the versions already read")
         _run_keep_dependency_init_in_js(service_source)
-        _run_dependency_comment_in_js(live_client.get("/").get_data(as_text=True))
         _assert("const order = data.expected_rows || rows;" in service_source,
                 "Copy must follow the preset (sheet) row order")
         _assert("title=\"Not an SDK Check row: no init check\">N/A</td>" in service_source,
@@ -7258,41 +7254,6 @@ def test_dependencies_check_report_and_presets() -> None:
                 if value and value.casefold() != "skip" and not module._is_init_row(auto):
                     _assert(column in mapping.get(name, {}), f"{preset_name}: no {column} library mapped for {name}")
 
-
-
-def _run_dependency_comment_in_js(html: str) -> None:
-    """Comment: bulleted lines, file checks first, Init checks next; Copy quotes that cell."""
-    if not shutil.which("osascript"):
-        return
-    start = html.index("function dependencyComment(row) {")
-    js = html[start:html.index("// A version already read from the game log stays", start)]
-    script = js + """
-var row = {status: 'FAILED', checks: [
-  {column: 'Adapter', status: 'FAILED', actual: '5.15.0', expected: '5.16.0', source: 'Gradle'},
-  {column: 'Native', status: 'FAILED', actual: '6.2.0', expected: '6.3.0', source: 'Gradle'}],
-  init: {status: 'FAILED', checks: [
-  {column: 'Adapter', status: 'FAILED', actual: '5.15.0', expected: '5.16.0'},
-  {column: 'Native', status: 'FAILED', actual: '6.2.0', expected: '6.3.0'}]}};
-var fileOnly = {status: 'FAILED', checks: [{column: 'Native', status: 'FAILED', actual: '1.21.1', expected: '1.21.2', source: 'Gradle'}]};
-JSON.stringify({both: dependencyComment(row), cell: sheetCell(dependencyComment(row)),
-                single: dependencyComment(fileOnly), singleCell: sheetCell(dependencyComment(fileOnly))});
-"""
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as handle:
-        handle.write(script)
-    try:
-        proc = subprocess.run(["osascript", "-l", "JavaScript", handle.name], capture_output=True, text=True, timeout=30)
-    finally:
-        os.unlink(handle.name)
-    _assert(proc.returncode == 0, f"dependencyComment JS failed: {proc.stderr.strip()[:300]}")
-    result = json.loads(proc.stdout.strip())
-    _assert_equal(result["both"],
-                  "• Adapter: found 5.15.0, expected 5.16.0; Native: found 6.2.0, expected 6.3.0\n"
-                  "• Init Adapter: game log shows 5.15.0, expected 5.16.0; Init Native: game log shows 6.2.0, expected 6.3.0",
-                  "bulleted: file checks on one line, Init checks on the next")
-    _assert(result["cell"].startswith('"• Adapter:') and result["cell"].endswith('6.3.0"'),
-            "a two-line comment is quoted so it stays in one sheet cell")
-    _assert_equal((result["single"], result["singleCell"]), ("• Native: found 1.21.1, expected 1.21.2",) * 2,
-                  "a one-line comment gets a bullet and is not quoted")
 
 
 def _run_keep_dependency_init_in_js(source: str) -> None:
