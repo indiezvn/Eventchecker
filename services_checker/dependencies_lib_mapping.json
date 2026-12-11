@@ -102,8 +102,8 @@
     "native": "com.ysocorp:ysonetwork"
   },
   "Ascendx": {
-    "adapter": "com.knorex:ascendx-mobile-sdk-levelplay-v9-custom-adapter",
-    "native": "com.knorex:knorex-sdk-plugin-renders"
+    "adapter": "com.knorex:ascendx-mobile-sdk-levelplay-v9-custom-adapter|com.ascendxnow:ascendx-mobile-sdk-levelplay-v9-custom-adapter",
+    "native": "com.knorex:knorex-sdk-plugin-renders|com.ascendxnow:ascendx-mobile-sdk-plugin-renders"
   },
   "Kidoz": {
     "adapter": "net.kidoz.sdk:kidoz-android-ironsource-adapter",
@@ -192,7 +192,7 @@
     "adapter": "com.applovin.mediation:yso-network-adapter"
   },
   "Ascendx - MAX": {
-    "adapter": "com.knorex:ascendx-mobile-sdk-max-custom-adapter"
+    "adapter": "com.knorex:ascendx-mobile-sdk-max-custom-adapter|com.ascendxnow:ascendx-mobile-sdk-max-custom-adapter"
   },
   "Yeahmobi/ Maticoo - MAX": {
     "adapter": "io.github.maticooads:maticoo-adapter-max"
