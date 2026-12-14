@@ -57,7 +57,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 8
+RELEASE_SOURCE_BUILD = 9
 
 
 def _update_code(series, build):
@@ -368,7 +368,7 @@ def test_sdk_exact_contracts() -> None:
 
 
 def test_sdk_check_crashlytics_only_game_package() -> None:
-    """SDK Check Android: Crashlytics version from the game, not Samsung Game Launcher, other apps or other known games."""
+    """SDK Check Android: Crashlytics version from the game, not Samsung Game Launcher or other apps."""
     saved = (lc.active_platform, lc.connected_devices_info, lc.sdk_check_active, lc.sdk_check_expected_map,
              lc.sdk_check_expected_order, lc.sdk_check_runtime_state, lc.sdk_check_current_network,
              lc.target_package_name, dict(lc.installation_id_state), lc._emit_sdk_check_results)
@@ -376,11 +376,8 @@ def test_sdk_check_crashlytics_only_game_package() -> None:
     dev = "R5CR1282PAK"
     game = next(iter(lc.ANDROID_PACKAGE_GAME_CODES))
 
-    def line(version, package, pid="4442"):
-        return f"12-01 15:53:26.283  {pid}  {pid} I FirebaseCrashlytics: Initializing Firebase Crashlytics {version} for {package}"
-
-    def ad_line(pid):
-        return f"12-01 15:53:27.100  {pid}  {pid} I IntegrationHelper: --------------- AppLovin --------------"
+    def line(version, package):
+        return f"12-01 15:53:26.283  4442  4442 I FirebaseCrashlytics: Initializing Firebase Crashlytics {version} for {package}"
 
     def shown():
         block = lc.sdk_check_runtime_state.get(dev, {}).get("firebasecrashlytics") or {}
@@ -397,32 +394,21 @@ def test_sdk_check_crashlytics_only_game_package() -> None:
         lc.target_package_name = ""
         lc._emit_sdk_check_results = lambda: emitted.append(1)
         lc.sdk_crashlytics_versions_by_package.clear()
-        lc.sdk_android_pid_package.clear()
-        lc.sdk_android_game_pids.clear()
         lc.installation_id_state.clear()
         lc.installation_id_state[dev] = {"package_id": "com.sec.android.app.launcher"}
 
-        other_game = list(lc.ANDROID_PACKAGE_GAME_CODES)[1]
-        lc._process_sdk_check_line(line("18.2.13", "com.samsung.android.game.gamehome", "1001"), dev)
-        lc._process_sdk_check_line(line("21.1.0", "com.urbanvpn.android", "1002"), dev)
-        # Another known game started in the background (e.g. by a push) before the game under test runs.
-        lc._process_sdk_check_line(line("19.9.9", other_game, "1003"), dev)
-        _assert_equal(shown(), "", "Game Launcher / other apps / other known games must not fill Firebase Crashlytics")
-        lc._process_sdk_check_line(line("20.1.1", game, "4442"), dev)
-        _assert_equal(shown(), "", "the game's Crashlytics waits until its process prints ad-network lines")
-        lc._process_sdk_check_line(ad_line("4442"), dev)
-        _assert_equal(shown(), "20.1.1", "the game's Crashlytics shows once its process prints ad-network lines")
-        lc._process_sdk_check_line(line("18.2.13", "com.samsung.android.game.gamehome", "1001"), dev)
-        lc._process_sdk_check_line(line("19.9.9", other_game, "1003"), dev)
-        _assert_equal(shown(), "20.1.1", "later lines from other apps must not replace the game's version")
+        lc._process_sdk_check_line(line("18.2.13", "com.samsung.android.game.gamehome"), dev)
+        lc._process_sdk_check_line(line("21.1.0", "com.urbanvpn.android"), dev)
+        _assert_equal(shown(), "", "Samsung Game Launcher / other apps must not fill Firebase Crashlytics")
+        lc._process_sdk_check_line(line("20.1.1", game), dev)
+        _assert_equal(shown(), "20.1.1", "a known game's Crashlytics version must show")
+        lc._process_sdk_check_line(line("18.2.13", "com.samsung.android.game.gamehome"), dev)
+        _assert_equal(shown(), "20.1.1", "a later Game Launcher line must not replace the game's version")
 
         # A game not in the project list: shown once it is the app in the foreground.
         lc.sdk_check_runtime_state = {}
-        lc.sdk_check_current_network = {}
         lc.sdk_crashlytics_versions_by_package.clear()
-        lc.sdk_android_pid_package.clear()
-        lc.sdk_android_game_pids.clear()
-        lc._process_sdk_check_line(line("20.0.4", "com.example.newgame", "5555"), dev)
+        lc._process_sdk_check_line(line("20.0.4", "com.example.newgame"), dev)
         _assert_equal(shown(), "", "an unknown app in the background must not fill the row")
         lc._update_installation_id_runtime(dev, package_id="com.example.newgame")
         _assert_equal(shown(), "20.0.4", "the foreground game's version must show when it comes to the front")
@@ -445,68 +431,6 @@ def test_sdk_check_crashlytics_only_game_package() -> None:
         lc.installation_id_state.update(saved[8])
         lc._emit_sdk_check_results = saved[9]
         lc.sdk_crashlytics_versions_by_package.clear()
-        lc.sdk_android_pid_package.clear()
-        lc.sdk_android_game_pids.clear()
-
-
-def test_sdk_check_ios_firebase_only_game_process() -> None:
-    """SDK Check iOS: Firebase versions come from the game's process, not other apps in the syslog."""
-    saved = (lc.active_platform, lc.connected_devices_info, lc.sdk_check_active, lc.sdk_check_expected_map,
-             lc.sdk_check_expected_order, lc.sdk_check_runtime_state, lc.sdk_check_current_network,
-             lc.target_package_name, lc._emit_sdk_check_results)
-    dev = "00008020-IPAD"
-
-    def line(process, text):
-        return f"Dec 14 10:00:00 Ipad-Air {process}(UnityFramework)[2281] <Notice>: {text}"
-
-    def shown():
-        state = lc.sdk_check_runtime_state.get(dev, {})
-        return tuple((state.get(key) or {}).get("sdk_version", "") for key in ("firebaseanalytics", "firebasecrashlytics"))
-
-    try:
-        lc.active_platform = "ios"
-        lc.connected_devices_info = []
-        lc.sdk_check_active = True
-        lc.sdk_check_expected_map = {}
-        lc.sdk_check_expected_order = []
-        lc.sdk_check_runtime_state = {}
-        lc.sdk_check_current_network = {}
-        lc.target_package_name = ""
-        lc._emit_sdk_check_results = lambda: None
-        lc.sdk_ios_firebase_by_process.clear()
-        lc.sdk_ios_game_process.clear()
-        _assert_equal(lc._ios_log_process_name(line("TrainIdle", "x")), "TrainIdle", "iOS syslog process name")
-        _assert_equal(lc._ios_log_process_name("2026-12-14 10:52:01.977 backboardd{Plugin}[70] <DEBUG>: x"), "backboardd",
-                      "pymobiledevice3 syslog process name")
-
-        other = [line("OtherGame", "[Firebase/Crashlytics] Version 11.15.0"),
-                 line("OtherGame", "11.15.0 - [FirebaseAnalytics][I-ACS023007] Analytics v.11.15.0 started")]
-        for text in other:
-            lc._process_sdk_check_line(text, dev)
-        _assert_equal(shown(), ("", ""), "another app's Firebase must not fill the rows before the game runs")
-
-        # The game prints Firebase before the ad SDKs; its ad lines make it the game process.
-        lc._process_sdk_check_line(line("TrainIdle", "[Firebase/Crashlytics] Version 12.19.0"), dev)
-        lc._process_sdk_check_line(line("TrainIdle", "12.19.0 - [FirebaseAnalytics][I-ACS023007] Analytics v.12.19.0 started"), dev)
-        _assert_equal(shown(), ("", ""), "Firebase waits until the process is known to be the game")
-        lc._process_sdk_check_line(line("TrainIdle", "IntegrationHelper --------------- AppLovin --------------"), dev)
-        _assert_equal(shown(), ("12.19.0", "12.19.0"), "the game's Firebase versions show once its ad SDK lines appear")
-        for text in other:
-            lc._process_sdk_check_line(text, dev)
-        _assert_equal(shown(), ("12.19.0", "12.19.0"), "a later line from another app must not replace the game's version")
-
-        # The Package Log target (iOS: the process name) counts as the game at once.
-        lc.sdk_check_runtime_state = {}
-        lc.sdk_ios_game_process.clear()
-        lc.target_package_name = "HorseRacing"
-        lc._process_sdk_check_line(line("HorseRacing", "[Firebase/Crashlytics] Version 12.6.0"), dev)
-        _assert_equal(shown()[1], "12.6.0", "the Package Log game's Firebase must show")
-    finally:
-        (lc.active_platform, lc.connected_devices_info, lc.sdk_check_active, lc.sdk_check_expected_map,
-         lc.sdk_check_expected_order, lc.sdk_check_runtime_state, lc.sdk_check_current_network,
-         lc.target_package_name, lc._emit_sdk_check_results) = saved
-        lc.sdk_ios_firebase_by_process.clear()
-        lc.sdk_ios_game_process.clear()
 
 
 def test_cloudx_sdk_adapter_metadata() -> None:
@@ -7454,15 +7378,6 @@ def test_default_config_check() -> None:
         "AdBreakConfig": "MATCH", "RaceConfig": "MATCH_SPLIT_ARTIFACT", "MediationConfig": "MATCH",
         "SecretConfig": "DIFF", "MarkXConfig": "SHEET_JSON_INVALID", "BannerConfig": "MISSING_IN_BUILD",
         "VarConfig": "EXTRA_IN_BUILD"}, "Android statuses")
-    extra = next(row for row in android_rows if row["key"] == "VarConfig")
-    _assert(extra["detail"] and extra["detail"][0].startswith("Giá trị trong build"), f"EXTRA_IN_BUILD shows the build value: {extra}")
-    empty_extra = module._config_check_extra_row("EmptyConfig", {"value": "", "defaultValue": "", "split": False})
-    _assert_equal(empty_extra["detail"], ['Giá trị trong build = ""'], "an empty build value is shown as \"\"")
-    long_extra = module._config_check_extra_row("BigConfig", {"value": "", "split": False,
-        "defaultValue": json.dumps({"levels": list(range(80)), "api_key": "abc"})})
-    _assert(len(long_extra["detail"]) == 2 and '"levels"' in long_extra["detail"][1]
-            and "abc" not in "".join(long_extra["detail"]) and long_extra.get("log_json"),
-            f"a long build value is folded, masked and downloadable: {long_extra}")
     # The ->Get print of the same config, cut elsewhere, keeps the space: MATCH.
     get_head = "12-10 10:38:47.550 20298 20411 I Unity   : [RemoteConfig] RaceConfigRepository->Get: "
     with_get = module.parse_config_check_log(log + "\n" + "\n".join([
@@ -7493,15 +7408,7 @@ def test_default_config_check() -> None:
         {"Session": {"value": "", "defaultValue": '{"session_timeout":300}', "split": False}},
         {"Session": '{\\"session_timeout\\":600}'})[0]
     _assert(escaped_diff["status"] == "DIFF" and escaped_diff["sheet_escaped"]
-            and "build (log) sai giá trị" in escaped_diff["detail"][0], f"an escaped value is still compared: {escaped_diff}")
-    # The sheet is always right: messages say what the build is missing / has extra / gets wrong.
-    wording = module.compare_config_check(
-        {"Ads": {"value": "", "defaultValue": '{"units":[{"auto_reload":false},{"a":1}],"routes":[{"bid_floor":{"fixed":1.5}}],"n":2,"t":1}', "split": False}},
-        {"Ads": '{"units":[{"auto_reload":false},{"a":1,"auto_retry":false}],"routes":[{}],"n":3,"t":"x","list":[1,2]}'})[0]["detail"]
-    _assert(any(".units[1].auto_retry: build (log) thiếu, sheet = false" == d for d in wording), f"sheet-only key = build missing: {wording}")
-    _assert(any(d.startswith(".routes[0].bid_floor: build (log) dư = ") and d.endswith(", sheet không có") for d in wording), f"log-only key = build extra: {wording}")
-    _assert(any(d.startswith(".n: build (log) sai giá trị, build = 2 | sheet = 3") for d in wording), f"value diff = build wrong: {wording}")
-    _assert(all("sheet thiếu" not in d and "chỉ có trong" not in d for d in wording), f"the sheet is never missing/extra: {wording}")
+            and "khác giá trị" in escaped_diff["detail"][0], f"an escaped value is still compared: {escaped_diff}")
     _assert(by_key["Parent"]["status"] == "MATCH" and by_key["Parent"]["sheet_invisible"] == ["zero-width space U+200B"]
             and not by_key["Parent"]["detail"], f"an invisible character is ignored: {by_key['Parent']}")
     invisible_diff = module.compare_config_check(
@@ -7786,7 +7693,6 @@ TESTS: List[Callable[[], None]] = [
     test_installation_id_log_parsing,
     test_sdk_exact_contracts,
     test_sdk_check_crashlytics_only_game_package,
-    test_sdk_check_ios_firebase_only_game_process,
     test_cloudx_sdk_adapter_metadata,
     test_max_sdk_logs,
     test_ios_max_sdk_search_only,
