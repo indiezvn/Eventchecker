@@ -5,8 +5,8 @@
 # that number is MAJOR*100000 + MINOR*1000 + BUILD and must never go down.
 # The marker must stay the only vX.Y.Z(N) text in this file.
 APP_VERSION = "2.6.0"
-APP_BUILD = 7
-APP_UPDATE_MARKER = "v2.6.0(206007)"
+APP_BUILD = 8
+APP_UPDATE_MARKER = "v2.6.0(206008)"
 
 import csv
 import io
@@ -1526,6 +1526,20 @@ installation_id_state = {}
 # 18.2.13 whenever a game opens, VPNs, keyboards...), so only the game's own
 # line may fill the Firebase Crashlytics row.
 sdk_crashlytics_versions_by_package = {}
+# iOS SDK Check: the syslog holds every app on the device. Firebase versions are
+# kept per process and shown only for the game's process (the Package Log target,
+# or the process that printed the ad-network SDK lines this check reads).
+sdk_ios_firebase_by_process = {}
+sdk_ios_game_process = {}
+# Android: logcat PID -> package (from "Initializing Firebase Crashlytics ... for <pkg>")
+# and the PIDs that printed ad-network lines (= the game).
+sdk_android_pid_package = {}
+sdk_android_game_pids = {}
+ANDROID_LOGCAT_PID_PATTERN = re.compile(r'^\s*\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+\d+\s+[VDIWEFA]\s')
+IOS_SYSLOG_PROCESS_PATTERN = re.compile(
+    r'^\s*(?:[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+\S+'
+    r'|\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s+([^\s\[({]+)[({\[]'
+)
 SDK_CRASHLYTICS_IGNORED_PACKAGES = {
     "com.samsung.android.game.gamehome",
     "com.samsung.android.game.gametools",
@@ -3382,17 +3396,41 @@ def _extract_json_field_version(line, field_name):
 
 def _sdk_crashlytics_game_version(device_id):
     """Crashlytics version of the game: the Package Log target, else the app in
-    the foreground, else a known game.  Other apps' versions are never shown."""
+    the foreground, else the app whose process printed ad-network lines.
+    Other apps' versions are never shown, even other known games started in
+    the background (e.g. by a push) before the game under test runs."""
     seen = sdk_crashlytics_versions_by_package.get(device_id) or {}
+    pid_packages = sdk_android_pid_package.get(device_id) or {}
     candidates = [target_package_name, (installation_id_state.get(device_id) or {}).get("package_id", "")]
+    candidates += [pid_packages.get(pid, "") for pid in reversed(sdk_android_game_pids.get(device_id) or [])]
     for package in candidates:
         package = (package or "").strip()
         if package and package not in SDK_CRASHLYTICS_IGNORED_PACKAGES and package in seen:
             return seen[package]
-    known_games = [package for package in seen if package in ANDROID_PACKAGE_GAME_CODES]
-    if known_games:
-        return seen[known_games[-1]]
     return ""
+
+
+def _android_log_pid(line):
+    match = ANDROID_LOGCAT_PID_PATTERN.match(str(line or ""))
+    return match.group(1) if match else ""
+
+
+def _sdk_android_mark_game_pid(line, device_id):
+    """An ad-network SDK line came from this PID: it is the game. Show the
+    Crashlytics version its package already printed (it comes before the ads)."""
+    pid = _android_log_pid(line)
+    pids = sdk_android_game_pids.setdefault(device_id, [])
+    if not pid or pid in pids:
+        return False
+    pids.append(pid)
+    version = _sdk_crashlytics_game_version(device_id)
+    if not version:
+        return False
+    block = _sdk_check_block_for_device(device_id, "Firebase Crashlytics")
+    if block.get("sdk_version") == version:
+        return False
+    block["sdk_version"] = version
+    return True
 
 
 def _refresh_sdk_crashlytics_for_device(device_id):
@@ -3409,6 +3447,33 @@ def _refresh_sdk_crashlytics_for_device(device_id):
         block["sdk_version"] = version
     _emit_sdk_check_results()
     return True
+
+
+def _ios_log_process_name(line):
+    """Process name of an iOS syslog line ("TrainIdle" in "Nov 17 14:42:42 iPhone TrainIdle(UnityFramework)[2281] ...")."""
+    match = IOS_SYSLOG_PROCESS_PATTERN.match(str(line or ""))
+    return match.group(1) if match else ""
+
+
+def _sdk_ios_is_game_process(device_id, process):
+    target = (target_package_name or "").strip().lower()
+    return bool(process) and (process.lower() == target or sdk_ios_game_process.get(device_id) == process)
+
+
+def _sdk_ios_mark_game_process(line, device_id):
+    """An ad-network SDK line came from this process: it is the game. Show the
+    Firebase versions that process already printed (they come before the ads)."""
+    process = _ios_log_process_name(line)
+    if not process or sdk_ios_game_process.get(device_id) == process:
+        return False
+    sdk_ios_game_process[device_id] = process
+    changed = False
+    for network_name, version in (sdk_ios_firebase_by_process.get(device_id, {}).get(process) or {}).items():
+        block = _sdk_check_block_for_device(device_id, network_name)
+        if block.get("sdk_version") != version:
+            block["sdk_version"] = version
+            changed = True
+    return changed
 
 
 def _process_sdk_external_line(line, device_id):
@@ -3431,6 +3496,16 @@ def _process_sdk_external_line(line, device_id):
             block["adapter_missing"] = True
             block["adapter_version"] = ""
             changed = True
+
+    def update_ios_firebase(network_name, version):
+        """iOS: keep the version per process; show it only for the game's process."""
+        process = _ios_log_process_name(line)
+        if not process:
+            update_block(network_name, sdk_version=version)
+            return
+        sdk_ios_firebase_by_process.setdefault(device_id, {}).setdefault(process, {})[network_name] = version
+        if _sdk_ios_is_game_process(device_id, process):
+            update_block(network_name, sdk_version=version)
 
     def update_single_expected_version(network_name, version):
         """Put a one-version log into the version column used by its preset row."""
@@ -3534,20 +3609,20 @@ def _process_sdk_external_line(line, device_id):
             r'FirebaseAnalytics[^0-9]*([0-9]+(?:\.[0-9]+)+)',
         ])
         if firebase_analytics_version:
-            update_block("Firebase Analytics", sdk_version=firebase_analytics_version)
+            update_ios_firebase("Firebase Analytics", firebase_analytics_version)
         firebase_messaging_version = _extract_first_sdk_version(line, [
             r'([0-9]+(?:\.[0-9]+)+)\s*-\s*\[FirebaseMessaging\]',
             r'FirebaseMessaging[^0-9]*([0-9]+(?:\.[0-9]+)+)',
         ])
         if firebase_messaging_version:
-            update_block("Firebase Cloud Messaging", sdk_version=firebase_messaging_version)
+            update_ios_firebase("Firebase Cloud Messaging", firebase_messaging_version)
     firebase_crashlytics_version = ""
     if platform == "ios":
         firebase_crashlytics_version = _extract_first_sdk_version(line, [
             r'\[Firebase/Crashlytics\]\s*Version\s*([0-9]+(?:\.[0-9]+)+)',
         ])
         if firebase_crashlytics_version and "[firebase/crashlytics]" in normalized_line:
-            update_block("Firebase Crashlytics", sdk_version=firebase_crashlytics_version)
+            update_ios_firebase("Firebase Crashlytics", firebase_crashlytics_version)
     else:
         firebase_crashlytics_match = re.search(
             r'Initializing Firebase Crashlytics\s+([0-9]+(?:\.[0-9]+)+)(?:\s+for\s+([A-Za-z0-9_.]+))?',
@@ -3564,6 +3639,9 @@ def _process_sdk_external_line(line, device_id):
                 sdk_crashlytics_versions_by_package.setdefault(device_id, {})[crashlytics_package] = (
                     firebase_crashlytics_match.group(1)
                 )
+                crashlytics_pid = _android_log_pid(line)
+                if crashlytics_pid:
+                    sdk_android_pid_package.setdefault(device_id, {})[crashlytics_pid] = crashlytics_package
                 game_version = _sdk_crashlytics_game_version(device_id)
                 if game_version:
                     update_block("Firebase Crashlytics", sdk_version=game_version)
@@ -3573,7 +3651,7 @@ def _process_sdk_external_line(line, device_id):
             r'FirebasePerformance[^0-9]*([0-9]+(?:\.[0-9]+)+)',
         ])
         if firebase_performance_version:
-            update_block("Firebase Performance Monitoring", sdk_version=firebase_performance_version)
+            update_ios_firebase("Firebase Performance Monitoring", firebase_performance_version)
 
     return changed
 
@@ -4896,7 +4974,7 @@ HTML_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:,"> <!-- Fix lỗi Favicon 404 -->
-    <title>Event Inspector v2.6.0 (7)</title>
+    <title>Event Inspector v2.6.0 (8)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
     <style>
@@ -5097,7 +5175,7 @@ HTML_TEMPLATE = """
                     <div>
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-xl font-bold text-gray-700">Event Inspector</h1>
-                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (7)</span>
+                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (8)</span>
                         </div>
                         <p class="text-sm text-gray-500">Integrates Load Ads & Event Validation.</p>
                     </div>
@@ -13712,21 +13790,53 @@ def _config_check_mask_json(value):
 def _config_check_detail_text(item):
     sheet = _config_check_mask(item["path"], item["sheet"])
     log = _config_check_mask(item["path"], item["log"])
+    # The sheet is always right: every message says what the build (log) gets wrong.
     if item["kind"] == "type":
-        return f"{item['path']}: sai kiểu dữ liệu, sheet là {item['sheet']} còn build (log) là {item['log']}"
+        return f"{item['path']}: build (log) sai kiểu dữ liệu, build là {item['log']}, sheet là {item['sheet']}"
     if item["kind"] == "length":
-        return f"{item['path']}: số phần tử khác nhau, sheet có {item['sheet']}, build (log) có {item['log']}"
+        gap = item["log"] - item["sheet"]
+        return (f"{item['path']}: build (log) {'dư' if gap > 0 else 'thiếu'} {abs(gap)} phần tử, "
+                f"build có {item['log']}, sheet có {item['sheet']}")
     if item["kind"] == "log_only":
-        return f"{item['path']}: chỉ có trong build (log), sheet thiếu = {_config_check_dump(log)[:160]}"
+        return f"{item['path']}: build (log) dư = {_config_check_dump(log)[:160]}, sheet không có"
     if item["kind"] == "sheet_only":
-        return f"{item['path']}: chỉ có trong sheet, build (log) không có = {_config_check_dump(sheet)[:160]}"
-    return f"{item['path']}: khác giá trị, sheet={_config_check_dump(sheet)[:160]} | log={_config_check_dump(log)[:160]}"
+        return f"{item['path']}: build (log) thiếu, sheet = {_config_check_dump(sheet)[:160]}"
+    return f"{item['path']}: build (log) sai giá trị, build = {_config_check_dump(log)[:160]} | sheet = {_config_check_dump(sheet)[:160]}"
 
 
 def _config_check_mask_text(text):
     """Mask "api_key":"..." style values in a raw (non-JSON) text shown in the UI."""
     return re.sub(r'((?:api[_-]?key|secret|token|password)\\?"\s*:\s*\\?")[^"\\]*', r"\1***",
                   str(text or ""), flags=re.IGNORECASE)
+
+
+def _config_check_extra_row(key, entry):
+    """A config the build has and the sheet does not: show the build's value."""
+    remote_empty = not entry.get("value")
+    text = entry.get("defaultValue") if entry.get("defaultValue") is not None else ""
+    from_get = bool(entry.get("truncated") and remote_empty and entry.get("current"))
+    if from_get:
+        text = entry["current"]
+    row = {"key": key, "status": "EXTRA_IN_BUILD", "detail": [], "from_android": False,
+           "remote_empty": remote_empty, "split_in_log": entry.get("split", False)}
+    if from_get:
+        row["from_get"] = True
+    value, _ = _config_check_json(text)
+    if isinstance(value, (dict, list)):
+        shown = _config_check_mask(key, value)
+        compact = json.dumps(shown, ensure_ascii=False)
+        if len(compact) <= 160:
+            row["detail"] = [f"Giá trị trong build = {compact}"]
+        else:
+            row["detail"] = [f"Giá trị trong build ({len(compact)} ký tự), bấm để xem",
+                             json.dumps(shown, ensure_ascii=False, indent=2)]
+        row["log_json"] = value  # offered as a download, like DIFF rows
+    elif str(text).strip():
+        shown = _config_check_mask(key, text)
+        row["detail"] = [f"Giá trị trong build = {_config_check_mask_text(shown) if shown != '***' else shown}"]
+    else:
+        row["detail"] = ['Giá trị trong build = ""']
+    return row
 
 
 def compare_config_check(log_cfg, sheet_values, fallback=()):
@@ -13838,7 +13948,7 @@ def compare_config_check(log_cfg, sheet_values, fallback=()):
             row["status"] = "MATCH_SPLIT_ARTIFACT"
         else:
             row["status"] = "DIFF"
-            row["detail"] = [f"sheet={_config_check_mask_text(sheet_text[:200])} | log={_config_check_mask_text(log_text[:200])}"]
+            row["detail"] = [f"build (log) sai giá trị, build = {_config_check_mask_text(log_text[:200])} | sheet = {_config_check_mask_text(sheet_text[:200])}"]
         if row["status"] in {"DIFF", "SHEET_JSON_INVALID"} and isinstance(log_json, (dict, list)):
             row["log_json"] = log_json  # the build's value, offered as a download
         results.append(row)
@@ -13869,7 +13979,7 @@ def compare_config_check(log_cfg, sheet_values, fallback=()):
                                         f"(bắt đầu bằng \"{first_key.group(1)}\"), còn sheet thì khác hẳn: "
                                         "có thể build đang gán nhầm config hoặc dùng dữ liệu cũ.")
     for key in sorted(set(log_cfg) - set(sheet_values)):
-        results.append({"key": key, "status": "EXTRA_IN_BUILD", "detail": [], "from_android": False})
+        results.append(_config_check_extra_row(key, log_cfg[key]))
     return results
 
 
@@ -17068,6 +17178,11 @@ def _process_sdk_check_line(line, device_id):
                                 block["adapter_version"] = ""
                                 changed = True
 
+        # iOS: a line that filled an ad-network row comes from the game process.
+        if changed and active_platform == "ios" and _sdk_ios_mark_game_process(line, device_id):
+            changed = True
+        if changed and active_platform == "android" and _sdk_android_mark_game_pid(line, device_id):
+            changed = True
         if _process_sdk_external_line(line, device_id):
             changed = True
 
@@ -17933,6 +18048,10 @@ def _reset_runtime_for_platform_switch():
         sdk_check_results.clear()
         sdk_check_input_list.clear()
         sdk_crashlytics_versions_by_package.clear()
+        sdk_android_pid_package.clear()
+        sdk_android_game_pids.clear()
+        sdk_ios_firebase_by_process.clear()
+        sdk_ios_game_process.clear()
         dependencies_log_state["sdk_text"] = ""
         sdk_check_expected_map.clear()
         sdk_check_runtime_state.clear()
@@ -18166,6 +18285,10 @@ def sdk_check(data):
         sdk_max_ios_pending_lines = {}
         sdk_max_ios_core_pending_lines = {}
         sdk_crashlytics_versions_by_package.clear()
+        sdk_android_pid_package.clear()
+        sdk_android_game_pids.clear()
+        sdk_ios_firebase_by_process.clear()
+        sdk_ios_game_process.clear()
         lines = [line.rstrip('\r') for line in data.get('text', '').splitlines() if line.strip()]
         if lines:
             header_text = _normalize_sdk_network_name(lines[0])
