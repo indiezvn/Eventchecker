@@ -57,7 +57,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 9
+RELEASE_SOURCE_BUILD = 10
 
 
 def _update_code(series, build):
@@ -5205,76 +5205,6 @@ def test_load_ads_provider_contract() -> None:
         lc.socketio.emit = original_emit
 
 
-def test_load_ads_levelplay_displayed() -> None:
-    """LevelPlay onAdDisplayed()/onBannerAdDisplayed() lines add Ironsource Load Ads rows;
-    the AppMetrica AdRevenue rows keep working beside them."""
-    original_platform = lc.active_platform
-    original_recording_state = dict(lc.recording_states["LoadAdsExt"])
-    original_emit = lc.socketio.emit
-    original_send_to_sheet = lc.send_to_sheet
-    original_rows = list(lc.load_ads_ext_events)
-    original_unique = set(lc.unique_load_ads_ext)
-    sheet_rows = []
-    try:
-        lc.active_platform = "android"
-        lc.recording_states["LoadAdsExt"].update({"is_recording": True, "current_sheet": "LP1"})
-        lc.load_ads_ext_events.clear()
-        lc.unique_load_ads_ext.clear()
-        lc.socketio.emit = lambda *args, **kwargs: None
-        lc._clear_live_table_pending()
-        lc.send_to_sheet = lambda *args: sheet_rows.append(args)
-        rewarded = ("12-16 17:23:53.976 4442 4442 I LevelPlaySDK: CALLBACK: Eb a.onAdDisplayed - "
-                    "LevelPlayRewardedAdListener.onAdDisplayed() adInfo: adId: ad2b6e65, adUnitId: hjzj7241aqrew3q0, "
-                    "adUnitName: Rewarded, adSize: null, adFormat: rewarded_video, placementName: , "
-                    "auctionId: c9f60900_1931553527, country: VN, ab: N/A, segmentName: , adNetwork: bidmachine, "
-                    "instanceName: Bidding, instanceId: default_16120961, revenue: 0.0168, precision: BID, "
-                    "encryptedCPM: , creativeId: video_portrait")
-        opened = ('12-16 17:23:53.985 4442 4442 I LevelPlaySDK: CALLBACK: ee l.run - onAdOpened() adInfo = '
-                  '{"auctionId":"c9f60900_1931553527","adNetwork":"bidmachine","revenue":0.0168}')
-        banner = ("17:29:21.089 LevelPlaySDK CALLBACK: Ta b - LevelPlayBannerAdViewListener.onBannerAdDisplayed() "
-                  "adInfo: adId: 2eb43dca, adUnitId: 5g1pn3f2mj0ewchp, adUnitName: Banner, adSize: BANNER 320x50, "
-                  "adFormat: banner, placementName: DefaultBanner, auctionId: 8ca200d0_886040183, country: VN, ab: N/A, "
-                  "segmentName: , adNetwork: bigo, instanceName: Bidding, instanceId: 10184507-10859058, "
-                  "revenue: 5.93E-7, precision: BID, encryptedCPM: , creativeId: 2222899")
-        interstitial = ("17:30:52.905\tLevelPlaySDK\tCALLBACK: sb a.onAdDisplayed - "
-                        "LevelPlayInterstitialAdListener.onAdDisplayed() adInfo: adId: 2a3846cc, adUnitId: 3i0z2zd6lxxllzd2, "
-                        "adUnitName: Interstitial, adSize: null, adFormat: interstitial, placementName: , "
-                        "auctionId: c2f2ba30_756492851, country: VN, ab: N/A, segmentName: , adNetwork: bigo, "
-                        "instanceName: Bidding, instanceId: 10184507-10611140, revenue: 5.29493E-5, precision: BID, "
-                        "encryptedCPM: , creativeId: 1816703")
-        mrec = banner.replace("adUnitName: Banner, adSize: BANNER 320x50", "adUnitName: MREC, adSize: MEDIUM_RECTANGLE 300x250")
-        for line in (rewarded, opened, banner, interstitial, rewarded, mrec):
-            lc.process_load_ads_ext_log(line, "android-levelplay")
-        rows = [(row["provider"], row["ad_network"], row["ad_format"]) for row in lc.load_ads_ext_events]
-        _assert_equal(rows, [("ironsource", "bidmachine", "REWARDED"), ("ironsource", "bigo", "BANNER"),
-                             ("ironsource", "bigo", "INTERSTITIAL"), ("ironsource", "bigo", "MREC")],
-                      "LevelPlay displayed callbacks give one Ironsource row each; onAdOpened is not counted twice")
-        _assert(lc.load_ads_ext_events[0]["raw_log"].startswith("12-16 17:23:53.976"), "the raw log is kept")
-        _assert_equal([(r[1], r[2], r[4], r[5]) for r in sheet_rows][:1], [("bidmachine", "REWARDED", "LoadAdsExt", "ironsource")],
-                      "LevelPlay rows go to the Load Ads sheet with provider Ironsource")
-
-        # The old AppMetrica source is unchanged and still adds its own row.
-        lc.process_load_ads_ext_log(
-            "AdRevenue Received: AdRevenue{adType=REWARDED, adNetwork='bidmachine', "
-            'payload={"ad_platform":"ironsource","ad_network":"bidmachine","ad_format":"rewarded"}}',
-            "android-levelplay")
-        _assert_equal(len(lc.load_ads_ext_events), 5, "the AppMetrica Ironsource row is still recorded")
-
-        lc.recording_states["LoadAdsExt"]["is_recording"] = False
-        lc.process_load_ads_ext_log(interstitial.replace("bigo", "unityads"), "android-levelplay")
-        _assert_equal(len(lc.load_ads_ext_events), 5, "nothing is recorded while Load Ads is not recording")
-    finally:
-        lc.active_platform = original_platform
-        lc.recording_states["LoadAdsExt"].clear()
-        lc.recording_states["LoadAdsExt"].update(original_recording_state)
-        lc.load_ads_ext_events.clear()
-        lc.load_ads_ext_events.extend(original_rows)
-        lc.unique_load_ads_ext.clear()
-        lc.unique_load_ads_ext.update(original_unique)
-        lc.socketio.emit = original_emit
-        lc.send_to_sheet = original_send_to_sheet
-
-
 def test_load_ads_max_contract() -> None:
     """MAX Load Ads rows must come from the exact MAX revenue callback fields."""
     original_platform = lc.active_platform
@@ -7473,33 +7403,6 @@ JSON.stringify({wiped: keepDependencyInitResults(prev, wiped), done: keepDepende
     _assert_equal(result["empty"]["status"], "CHECKING", "a column still waiting keeps the row CHECKING")
 
 
-def test_default_config_save_file_native() -> None:
-    """Default Config exports in the desktop app go through the server (native Save dialog):
-    Qt WebEngine on Windows ignores the page's <a download> links."""
-    import tempfile
-    page_source = Path(lc.__file__).read_text(encoding="utf-8")
-    save_js = page_source[page_source.index("async function configCheckSave("):]
-    save_js = save_js[:save_js.index("const blob = new Blob(")]
-    _assert("if (packageNativeFileDialog)" in save_js and "/api/config-check/save-file" in save_js,
-            "the desktop app saves Default Config exports through the server")
-    saved_dir, saved_webview = lc._default_export_dir, lc.webview
-    with tempfile.TemporaryDirectory() as tmp:
-        try:
-            lc._default_export_dir = lambda fallback: tmp
-            lc.webview = None
-            client = lc.app.test_client()
-            csv_text = "\ufeff\"#\",\"Config\"\n\"1\",\"Ads\""
-            data = client.post("/api/config-check/save-file", json={"filename": "default_config_android.csv", "content": csv_text}).get_json()
-            _assert(data["ok"] and Path(data["path"]).read_text(encoding="utf-8") == csv_text, f"CSV saved as sent: {data}")
-            data = client.post("/api/config-check/save-file", json={"filename": "../../VarConfig.json", "content": "{}"}).get_json()
-            _assert(data["ok"] and Path(data["path"]).parent == Path(tmp) and Path(data["path"]).name == "VarConfig.json",
-                    f"the file name cannot leave the export folder: {data}")
-            bad = client.post("/api/config-check/save-file", json={"filename": "x.exe", "content": "a"})
-            _assert(bad.status_code == 400, "only .csv / .json exports are written")
-        finally:
-            lc._default_export_dir, lc.webview = saved_dir, saved_webview
-
-
 def test_default_config_check() -> None:
     """Default Config tab (main tool): RemoteConfig defaults in the game log vs the sheet export (id, android, ios)."""
     module = lc
@@ -7551,15 +7454,6 @@ def test_default_config_check() -> None:
         "AdBreakConfig": "MATCH", "RaceConfig": "MATCH_SPLIT_ARTIFACT", "MediationConfig": "MATCH",
         "SecretConfig": "DIFF", "MarkXConfig": "SHEET_JSON_INVALID", "BannerConfig": "MISSING_IN_BUILD",
         "VarConfig": "EXTRA_IN_BUILD"}, "Android statuses")
-    page_source = Path(module.__file__).read_text(encoding="utf-8")
-    _assert(re.search(r"#configCheckResults \*\s*\{\s*user-select: text;", page_source),
-            "Default Config results allow drag-select (pywebview turns selection off for the page)")
-    result_export = '\ufeff"#","Config","Status","Details","Notes"\n"1","v600AudioAdsConfig","DIFF","x",""\n"2","VarConfig","MATCH","",""'
-    picked = module.parse_config_check_sheet(result_export, "android")
-    _assert(not picked["values"] and "Export của Default Config" in picked.get("error", ""),
-            f"the tab's own result export is refused as a sheet: {picked}")
-    numbered = module.parse_config_check_sheet("1\t{}\n2\t[]", "android")
-    _assert(not numbered["values"] and "số thứ tự" in numbered.get("error", ""), f"row numbers are not config names: {numbered}")
     extra = next(row for row in android_rows if row["key"] == "VarConfig")
     _assert(extra["detail"] and extra["detail"][0].startswith("Giá trị trong build"), f"EXTRA_IN_BUILD shows the build value: {extra}")
     empty_extra = module._config_check_extra_row("EmptyConfig", {"value": "", "defaultValue": "", "split": False})
@@ -7692,21 +7586,6 @@ def test_default_config_check() -> None:
     empty = client.post("/api/config-check", data={"log_file": (io.BytesIO(b"nothing"), "a.log"), "sheet_text": sheet},
                         content_type="multipart/form-data").get_json()
     _assert(not empty["success"] and "RemoteConfig" in empty["error"], "a log without configs is reported")
-    def post_files(log_name, sheet_name, extra=None):
-        payload = {"log_file": (io.BytesIO(log.encode("utf-8")), log_name),
-                   "sheet_file": (io.BytesIO(sheet.encode("utf-8")), sheet_name)}
-        payload.update(extra or {})
-        return client.post("/api/config-check", data=payload, content_type="multipart/form-data").get_json()
-    wrong_log = post_files("game_full.txt", "sheet.csv")
-    _assert(not wrong_log["success"] and ".log" in wrong_log["error"], f"the game log must be a .log: {wrong_log}")
-    for bad_sheet in ("sheet.tsv", "sheet.txt", "sheet.xlsx"):
-        wrong_sheet = post_files("game_full.log", bad_sheet)
-        _assert(not wrong_sheet["success"] and ".csv" in wrong_sheet["error"], f"the sheet must be a .csv: {bad_sheet}")
-    two_logs = client.post("/api/config-check", data={
-        "log_file": [(io.BytesIO(log.encode("utf-8")), "a.log"), (io.BytesIO(log.encode("utf-8")), "b.log")],
-        "sheet_text": sheet}, content_type="multipart/form-data").get_json()
-    _assert(not two_logs["success"] and "1 file" in two_logs["error"], f"only one game log is taken: {two_logs}")
-    _assert(post_files("GAME_FULL.LOG", "Sheet.CSV")["success"], "the extension check ignores case")
 
     html = lc.HTML_TEMPLATE
     for needle in ('onclick="switchTab(\'DefaultConfig\')">Default Config</button>', 'id="tabContentDefaultConfig"',
@@ -7715,10 +7594,7 @@ def test_default_config_check() -> None:
                    "fetch('/api/config-check', { method: 'POST', body: formData })",
                    'id="configCheckExportBtn"', "data-config-download",
                    "refreshConfigCheckForPlatform();", "'PARTIAL_MATCH': 'text-teal-500'", "if (platformChanged) refreshConfigCheckForPlatform();",
-                   "if (canRerun && form) form.requestSubmit();",
-                   'id="configCheckLogFile" accept=".log" data-config-check-ext=".log"',
-                   'id="configCheckSheetFile" accept=".csv" data-config-check-ext=".csv"',
-                   "function configCheckFileTypeError(input)"):
+                   "if (canRerun && form) form.requestSubmit();"):
         _assert(needle in html, f"Default Config UI is missing {needle}")
     service_html = (ROOT / "services_checker" / "app.py").read_text(encoding="utf-8")
     _assert("config-check" not in service_html, "Default Config lives in the main tool, not in Services Checker")
@@ -8001,7 +7877,6 @@ TESTS: List[Callable[[], None]] = [
     test_package_log_row_copy_contract,
     test_load_ads_provider_contract,
     test_load_ads_max_contract,
-    test_load_ads_levelplay_displayed,
     test_ios_load_ads_max_viewability_contract,
     test_ios_load_ads_max_viewability_record_boundary_contract,
     test_ios_load_ads_max_delegate_contract,
@@ -8029,7 +7904,6 @@ TESTS: List[Callable[[], None]] = [
     test_dependencies_check_report_and_presets,
     test_dependencies_check_ios_podfile_and_log,
     test_default_config_check,
-    test_default_config_save_file_native,
 ]
 
 

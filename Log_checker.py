@@ -5,8 +5,8 @@
 # that number is MAJOR*100000 + MINOR*1000 + BUILD and must never go down.
 # The marker must stay the only vX.Y.Z(N) text in this file.
 APP_VERSION = "2.6.0"
-APP_BUILD = 9
-APP_UPDATE_MARKER = "v2.6.0(206009)"
+APP_BUILD = 10
+APP_UPDATE_MARKER = "v2.6.0(206010)"
 
 import csv
 import io
@@ -2169,23 +2169,6 @@ MAX_LOAD_ADS_IOS_ADAPTER_VERSION_PATTERN = re.compile(
     r"[\"']?adapter_version[\"']?\s*(?:=|:)\s*(?:\"([^\"]+)\"|'([^']+)'|([^;\s}]+))",
     re.IGNORECASE,
 )
-
-# Pattern cho Load Ads: LevelPlay (Ironsource) "ad displayed" callbacks, e.g.
-#   LevelPlayRewardedAdListener.onAdDisplayed() adInfo: ... adFormat: rewarded_video, ... adNetwork: bidmachine, ...
-#   LevelPlayBannerAdViewListener.onBannerAdDisplayed() adInfo: ... adFormat: banner, ...
-# The legacy onAdOpened() line is the same impression, so only the displayed
-# callback becomes a row.
-LEVELPLAY_LOAD_ADS_DISPLAYED_PATTERN = re.compile(
-    r'LevelPlay\w*Listener\.on(?:Banner)?AdDisplayed\(\)\s*adInfo:(.*)$'
-)
-LEVELPLAY_LOAD_ADS_FIELD_PATTERN = re.compile(r'(?:^|,)\s*([A-Za-z]+):\s*([^,]*)')
-LEVELPLAY_LOAD_ADS_FORMATS = {
-    "rewarded_video": "REWARDED",
-    "rewarded": "REWARDED",
-    "interstitial": "INTERSTITIAL",
-    "banner": "BANNER",
-    "native_ad": "NATIVE",
-}
 
 # Pattern cho Load Ads Ext (AppMetrica)
 METRICA_TRACKING_PATTERN = re.compile(r'Event sent: ad_impression with value\s*(\{.*\})')
@@ -4991,7 +4974,7 @@ HTML_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:,"> <!-- Fix lỗi Favicon 404 -->
-    <title>Event Inspector v2.6.0 (9)</title>
+    <title>Event Inspector v2.6.0 (10)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
     <style>
@@ -5066,11 +5049,7 @@ HTML_TEMPLATE = """
         #specificEventTableBody td,
         #adRevenueTableBody td,
         #callbackAdTableBody td,
-        #sdkCheckTableBody td,
-        /* Default Config results: the desktop window (pywebview) turns text selection off
-           for the whole page, so drag-select is turned back on here. */
-        #configCheckResults,
-        #configCheckResults * {
+        #sdkCheckTableBody td {
             user-select: text;
             -webkit-user-select: text;
         }
@@ -5196,7 +5175,7 @@ HTML_TEMPLATE = """
                     <div>
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-xl font-bold text-gray-700">Event Inspector</h1>
-                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (9)</span>
+                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (10)</span>
                         </div>
                         <p class="text-sm text-gray-500">Integrates Load Ads & Event Validation.</p>
                     </div>
@@ -5895,12 +5874,12 @@ HTML_TEMPLATE = """
                     <form id="configCheckForm">
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-3">
                             <div>
-                                <label for="configCheckLogFile" class="block text-xs font-medium text-gray-700 mb-1">Game log (.log Package Log export, prefer the _full.log):</label>
-                                <input type="file" name="log_file" id="configCheckLogFile" accept=".log" data-config-check-ext=".log" class="block w-full text-sm" required>
+                                <label for="configCheckLogFile" class="block text-xs font-medium text-gray-700 mb-1">Game log (Package Log export, prefer the _full.log):</label>
+                                <input type="file" name="log_file" id="configCheckLogFile" accept=".log,.txt" class="block w-full text-sm" required>
                             </div>
                             <div>
-                                <label for="configCheckSheetFile" class="block text-xs font-medium text-gray-700 mb-1">Config sheet (.csv download of the sheet):</label>
-                                <input type="file" name="sheet_file" id="configCheckSheetFile" accept=".csv" data-config-check-ext=".csv" class="block w-full text-sm">
+                                <label for="configCheckSheetFile" class="block text-xs font-medium text-gray-700 mb-1">Config sheet (.csv / .tsv download of the sheet):</label>
+                                <input type="file" name="sheet_file" id="configCheckSheetFile" accept=".csv,.tsv,.txt" class="block w-full text-sm">
                             </div>
                         </div>
                         <label for="configCheckSheetText" class="block text-xs font-medium text-gray-700 mb-1">Or paste the sheet (copied cells: name, value):</label>
@@ -7200,24 +7179,7 @@ HTML_TEMPLATE = """
                         `<td class="p-2">${download}</td></tr>`;
                 }).join('') + '</tbody></table>';
         }
-        async function configCheckSave(name, text, type) {
-            const status = document.getElementById('configCheckStatus');
-            if (packageNativeFileDialog) {
-                // Desktop app (Qt WebEngine on Windows ignores <a download>): the server
-                // opens the native Save dialog in Downloads and writes the file.
-                try {
-                    const response = await fetch('/api/config-check/save-file', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ filename: name, content: text }),
-                    });
-                    const data = await response.json();
-                    if (status && !data.cancelled) status.textContent = data.ok ? `Saved ${data.path}` : `Could not save: ${data.error || 'error'}`;
-                } catch (error) {
-                    if (status) status.textContent = 'Could not save: ' + String(error);
-                }
-                return;
-            }
+        function configCheckSave(name, text, type) {
             const blob = new Blob([text], { type });
             const link = document.createElement('a');
             link.href = URL.createObjectURL(blob);
@@ -7256,32 +7218,6 @@ HTML_TEMPLATE = """
             configCheckSave(`default_config_${lastConfigCheckResult.platform}.csv`, String.fromCharCode(65279) + lines.join(CONFIG_CHECK_NL), 'text/csv');
         });
         document.getElementById('configCheckResetBtn')?.addEventListener('click', () => resetConfigCheck(true));
-        // One file per box, and only its own type: the game log is a .log, the sheet a .csv.
-        // The desktop file dialog may still allow "All files", so check the picked name too.
-        function configCheckFileTypeError(input) {
-            const ext = input?.dataset?.configCheckExt;
-            if (!ext || !input.files.length) return '';
-            if (input.files.length > 1) return 'Chọn 1 file thôi.';
-            const name = input.files[0].name || '';
-            if (!name.toLowerCase().endsWith(ext)) {
-                return input.id === 'configCheckLogFile'
-                    ? `Game log chỉ nhận file .log (đã chọn: ${name}).`
-                    : `Config sheet chỉ nhận file .csv (đã chọn: ${name}).`;
-            }
-            return '';
-        }
-        document.querySelectorAll('#configCheckForm input[data-config-check-ext]').forEach(input => {
-            input.addEventListener('change', () => {
-                const error = configCheckFileTypeError(input);
-                const status = document.getElementById('configCheckStatus');
-                if (error) {
-                    input.value = '';
-                    if (status) status.textContent = error;
-                } else if (status && /^(Game log|Config sheet) chỉ nhận|^Chọn 1 file/.test(status.textContent)) {
-                    status.textContent = '';
-                }
-            });
-        });
         document.getElementById('configCheckForm')?.addEventListener('submit', async (event) => {
             event.preventDefault();
             const form = event.target;
@@ -7289,14 +7225,8 @@ HTML_TEMPLATE = """
             const formData = new FormData(form);
             formData.set('platform', configCheckPlatform());
             const sheetFile = document.getElementById('configCheckSheetFile');
-            const typeError = configCheckFileTypeError(document.getElementById('configCheckLogFile'))
-                || configCheckFileTypeError(sheetFile);
-            if (typeError) {
-                status.textContent = typeError;
-                return;
-            }
             if (!(sheetFile && sheetFile.files.length) && !String(formData.get('sheet_text') || '').trim()) {
-                status.textContent = 'Select the sheet file (.csv) or paste the sheet.';
+                status.textContent = 'Select the sheet file (.csv / .tsv) or paste the sheet.';
                 return;
             }
             const button = document.getElementById('configCheckRunBtn');
@@ -13711,11 +13641,6 @@ def parse_config_check_sheet(text, platform="android"):
         return {"values": values, "fallback": fallback, "column": ""}
     header = [cell.strip().casefold() for cell in rows[0]]
     platform = "ios" if platform == "ios" else "android"
-    if header[:3] == ["#", "config", "status"]:
-        # The tab's own Export (#, Config, Status, Details, Notes), picked by mistake.
-        return {"values": {}, "fallback": [], "column": "",
-                "error": "Đây là file kết quả Export của Default Config (cột #, Config, Status...), "
-                         "không phải sheet config. Chọn file sheet export có cột id, android, ios."}
     if "android" in header or "ios" in header:
         own = header.index(platform) if platform in header else None
         android = header.index("android") if "android" in header else None
@@ -13733,11 +13658,6 @@ def parse_config_check_sheet(text, platform="android"):
         if name.casefold() in {"id", "config", "name", "key", "config name"}:
             continue
         values[name] = row[1] if len(row) > 1 else ""
-    if values and all(name.isdigit() for name in values):
-        # First column is a row number, not a config name: a wrong file or column layout.
-        return {"values": {}, "fallback": [], "column": "",
-                "error": "Cột đầu của sheet toàn là số thứ tự, không phải tên config. "
-                         "Chọn file sheet export có cột id (tên config), android, ios."}
     return {"values": values, "fallback": fallback, "column": "value"}
 
 
@@ -14073,20 +13993,12 @@ CONFIG_CHECK_CACHE_SIZE = 8
 @app.post('/api/config-check')
 def api_config_check():
     """Default Config tab: RemoteConfig defaults printed by the game vs the config sheet."""
-    log_files = [item for item in request.files.getlist('log_file') if item and item.filename]
-    sheet_files = [item for item in request.files.getlist('sheet_file') if item and item.filename]
-    if not log_files:
+    log_file = request.files.get('log_file')
+    if log_file is None or not log_file.filename:
         return jsonify({'success': False, 'error': 'Select the game log.'})
-    if len(log_files) > 1 or len(sheet_files) > 1:
-        return jsonify({'success': False, 'error': 'Chọn 1 file thôi cho mỗi ô.'})
-    log_file = log_files[0]
-    if not log_file.filename.lower().endswith('.log'):
-        return jsonify({'success': False, 'error': f'Game log chỉ nhận file .log (đã chọn: {os.path.basename(log_file.filename)}).'})
     platform_name = "ios" if str(request.form.get('platform', '')).lower() == "ios" else "android"
-    sheet_file = sheet_files[0] if sheet_files else None
-    if sheet_file is not None and not sheet_file.filename.lower().endswith('.csv'):
-        return jsonify({'success': False, 'error': f'Config sheet chỉ nhận file .csv (đã chọn: {os.path.basename(sheet_file.filename)}).'})
-    if sheet_file is not None:
+    sheet_file = request.files.get('sheet_file')
+    if sheet_file is not None and sheet_file.filename:
         sheet_text = sheet_file.read().decode('utf-8-sig', errors='replace')
         sheet_name = sheet_file.filename
     else:
@@ -14100,8 +14012,6 @@ def api_config_check():
             return jsonify({'success': False, 'error': 'No RemoteConfig values found in the log '
                             '(expected [[Firebase,RemoteConfig]] ...->_LogConfigs lines). Use the _full.log of a game start.'})
         sheet = parse_config_check_sheet(sheet_text, platform_name)
-        if sheet.get("error"):
-            return jsonify({'success': False, 'error': sheet["error"]})
         if not sheet["values"]:
             return jsonify({'success': False, 'error': 'No configs found in the sheet.'})
         results = compare_config_check(log_cfg, sheet["values"], sheet["fallback"])
@@ -14132,54 +14042,6 @@ def api_config_check():
         'fallback_count': len(sheet["fallback"]),
         'results': results,
     })
-
-
-CONFIG_CHECK_SAVE_MAX_BYTES = 50 * 1024 * 1024
-CONFIG_CHECK_SAVE_TYPES = {
-    ".csv": ("CSV files (*.csv)", "All files (*.*)"),
-    ".json": ("JSON files (*.json)", "All files (*.*)"),
-}
-
-
-@app.post('/api/config-check/save-file')
-def api_config_check_save_file():
-    """Desktop app: save a Default Config export (CSV / build JSON) through the native
-    Save dialog. Qt WebEngine on Windows ignores the page's <a download> links."""
-    payload = request.get_json(silent=True)
-    if not isinstance(payload, dict) or not isinstance(payload.get("content"), str):
-        return jsonify({"ok": False, "error": "invalid_request"}), 400
-    content = payload["content"]
-    if len(content.encode("utf-8")) > CONFIG_CHECK_SAVE_MAX_BYTES:
-        return jsonify({"ok": False, "error": "file_too_large"}), 400
-    filename = os.path.basename(str(payload.get("filename") or "")).strip()
-    filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", filename)
-    extension = os.path.splitext(filename)[1].lower()
-    if not filename or extension not in CONFIG_CHECK_SAVE_TYPES:
-        return jsonify({"ok": False, "error": "invalid_filename"}), 400
-    export_dir = _default_export_dir(os.path.join(_user_data_dir(), "exports"))
-    path = os.path.join(export_dir, filename)
-    try:
-        if webview and getattr(webview, "windows", None):
-            selected = webview.windows[0].create_file_dialog(
-                webview.SAVE_DIALOG,
-                directory=export_dir,
-                save_filename=filename,
-                file_types=CONFIG_CHECK_SAVE_TYPES[extension],
-            )
-            if not selected:
-                return jsonify({"ok": False, "cancelled": True})
-            path = selected[0] if isinstance(selected, (list, tuple)) else selected
-    except Exception:
-        logging.exception("Default Config save dialog failed")
-    try:
-        tmp_path = f"{path}.tmp"
-        # newline="" keeps the CSV's own line ends; utf-8 keeps the BOM the page adds for Excel.
-        with open(tmp_path, "w", encoding="utf-8", newline="") as handle:
-            handle.write(content)
-        os.replace(tmp_path, path)
-    except OSError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 500
-    return jsonify({"ok": True, "path": path})
 
 
 @app.post('/api/config-check/log-json')
@@ -15312,64 +15174,11 @@ def process_load_ads_max_log(line, device_id):
         snapshot = True
     send_to_sheet(d_name, ad_network, ad_format, raw_line, "LoadAdsExt", provider)
 
-def _levelplay_load_ads_fields(line):
-    """Ironsource provider, ad network and Load Ads format from a LevelPlay displayed callback."""
-    match = LEVELPLAY_LOAD_ADS_DISPLAYED_PATTERN.search(str(line or ""))
-    if not match:
-        return None
-    fields = {key.casefold(): value.strip() for key, value in LEVELPLAY_LOAD_ADS_FIELD_PATTERN.findall(match.group(1))}
-    ad_network = fields.get("adnetwork", "")
-    raw_format = fields.get("adformat", "")
-    if not ad_network or ad_network.casefold() == "null" or not raw_format or raw_format.casefold() == "null":
-        return None
-    size = f'{fields.get("adsize", "")} {fields.get("adunitname", "")}'.casefold()
-    if "medium_rectangle" in size or "300x250" in size or "mrec" in size:
-        ad_format = "MREC"
-    else:
-        ad_format = LEVELPLAY_LOAD_ADS_FORMATS.get(raw_format.casefold(), raw_format.upper())
-    return "ironsource", ad_network, ad_format
-
-
-def process_load_ads_levelplay_log(line, device_id):
-    """Load Ads rows from LevelPlay onAdDisplayed()/onBannerAdDisplayed() (provider Ironsource)."""
-    if "AdDisplayed()" not in str(line or ""):
-        return
-    parsed = _levelplay_load_ads_fields(line)
-    if not parsed:
-        return
-    provider, ad_network, ad_format = parsed
-    raw_line = str(line).strip()
-    d_name = get_ios_device_name(device_id) if active_platform == "ios" else get_device_name(device_id)
-    snapshot = None
-    with lock:
-        dedup_key = (device_id, provider, ad_network, ad_format, "levelplay")
-        if dedup_key not in unique_load_ads_ext and _accept_exact_record("load_ads_ext", device_id, raw_line, provider, ad_network, ad_format, "levelplay"):
-            unique_load_ads_ext.add(dedup_key)
-            _live_table_append("load_ads_ext", {
-                "device_id": device_id,
-                "device_name": d_name,
-                "provider": provider,
-                "ad_network": ad_network,
-                "ad_format": ad_format,
-                "raw_log": raw_line,
-            })
-            snapshot = True
-    if snapshot is not None:
-        send_to_sheet(d_name, ad_network, ad_format, raw_line, "LoadAdsExt", provider)
-
-
 def process_load_ads_ext_log(line, device_id):
     """Xử lý log cho Tab 2: Load Ads Ext (AppMetrica AdRevenue)"""
     # CHỈ XỬ LÝ NẾU ĐANG GHI (RECORDING)
     if not recording_states["LoadAdsExt"]["is_recording"]:
         return
-
-    # LevelPlay (Ironsource) displayed callbacks are an extra Load Ads source;
-    # the AppMetrica rows below stay as they are.
-    try:
-        process_load_ads_levelplay_log(line, device_id)
-    except Exception:
-        logging.debug("LevelPlay Load Ads line skipped", exc_info=True)
 
     ios_payload_part = ""
     if active_platform == "ios":
