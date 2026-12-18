@@ -57,7 +57,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 9
+RELEASE_SOURCE_BUILD = 10
 
 
 def _update_code(series, build):
@@ -5275,6 +5275,39 @@ def test_load_ads_levelplay_displayed() -> None:
         lc.send_to_sheet = original_send_to_sheet
 
 
+def test_load_ads_open_sheet_button() -> None:
+    """Load Ads has an Open Sheet button for the recording spreadsheet."""
+    sheet = "https://docs.google.com/spreadsheets/d/1nwem26A0bG1YIK5RG-ywGDGwvk_1TpD79MrTm2G5sz0/edit"
+    _assert_equal(lc.LOAD_ADS_SHEET_URL, sheet, "Load Ads spreadsheet link")
+    client = lc.app.test_client()
+    rendered = client.get("/").get_data(as_text=True)
+    for tab in ("LoadAds", "LoadAdsExt"):
+        _assert(f'<a id="btnOpenSheet_{tab}" href="{sheet}" target="_blank"' in rendered,
+                f"Open Sheet button is missing on {tab}")
+    _assert("function openLoadAdsSheet(event)" in rendered and "fetch('/api/load-ads/open-sheet'" in rendered,
+            "desktop Open Sheet goes through the server")
+    original_windows = getattr(lc.webview, "windows", None) if lc.webview else None
+    opened = []
+    import webbrowser
+    original_open = webbrowser.open
+    try:
+        webbrowser.open = lambda url, new=0: opened.append(url) or True
+        if lc.webview:
+            lc.webview.windows = []
+        _assert_equal(client.post("/api/load-ads/open-sheet").get_json(), {"ok": False},
+                      "without an app window the page opens the link itself")
+        _assert_equal(opened, [], "nothing is opened on the server for a browser page")
+        if lc.webview:
+            lc.webview.windows = [object()]
+            _assert_equal(client.post("/api/load-ads/open-sheet", data={"url": "https://evil.example"}).get_json(),
+                          {"ok": True}, "the desktop app opens the sheet")
+            _assert_equal(opened, [sheet], "only the fixed sheet link is opened")
+    finally:
+        webbrowser.open = original_open
+        if lc.webview:
+            lc.webview.windows = original_windows if original_windows is not None else []
+
+
 def test_load_ads_max_contract() -> None:
     """MAX Load Ads rows must come from the exact MAX revenue callback fields."""
     original_platform = lc.active_platform
@@ -8002,6 +8035,7 @@ TESTS: List[Callable[[], None]] = [
     test_load_ads_provider_contract,
     test_load_ads_max_contract,
     test_load_ads_levelplay_displayed,
+    test_load_ads_open_sheet_button,
     test_ios_load_ads_max_viewability_contract,
     test_ios_load_ads_max_viewability_record_boundary_contract,
     test_ios_load_ads_max_delegate_contract,

@@ -5,8 +5,8 @@
 # that number is MAJOR*100000 + MINOR*1000 + BUILD and must never go down.
 # The marker must stay the only vX.Y.Z(N) text in this file.
 APP_VERSION = "2.6.0"
-APP_BUILD = 9
-APP_UPDATE_MARKER = "v2.6.0(206009)"
+APP_BUILD = 10
+APP_UPDATE_MARKER = "v2.6.0(206010)"
 
 import csv
 import io
@@ -59,6 +59,8 @@ except ValueError:
 
 # --- CẤU HÌNH LOAD ADS (GOOGLE SHEET) ---
 G_SHEET_URL = "https://script.google.com/macros/s/AKfycbyLMM9nLAjS9Zhwr4-J6ikjqBSpO7ZCNaNeHKTsfKltiIa0OniDBSrzjvqfvpg87Epl/exec"
+# The spreadsheet that G_SHEET_URL records Load Ads into (Open Sheet button).
+LOAD_ADS_SHEET_URL = "https://docs.google.com/spreadsheets/d/1nwem26A0bG1YIK5RG-ywGDGwvk_1TpD79MrTm2G5sz0/edit"
 RECORD_SHEET_CONNECT_TIMEOUT_SEC = 3
 RECORD_SHEET_READ_TIMEOUT_SEC = 8
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -4991,7 +4993,7 @@ HTML_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:,"> <!-- Fix lỗi Favicon 404 -->
-    <title>Event Inspector v2.6.0 (9)</title>
+    <title>Event Inspector v2.6.0 (10)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
     <style>
@@ -5196,7 +5198,7 @@ HTML_TEMPLATE = """
                     <div>
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-xl font-bold text-gray-700">Event Inspector</h1>
-                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (9)</span>
+                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (10)</span>
                         </div>
                         <p class="text-sm text-gray-500">Integrates Load Ads & Event Validation.</p>
                     </div>
@@ -5287,6 +5289,7 @@ HTML_TEMPLATE = """
                         <span class="text-sm font-semibold text-gray-700">Record Load Ads:</span>
                         <input type="text" id="sheetName_LoadAds" placeholder="Tên Sheet..." class="border p-2 rounded text-sm w-48 outline-none">
                         <button id="btnRecord_LoadAds" onclick="toggleRecord('LoadAds')" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 px-3 rounded shadow text-xs">Start Record</button>
+                        <a id="btnOpenSheet_LoadAds" href="{{ load_ads_sheet_url }}" target="_blank" rel="noopener" onclick="return openLoadAdsSheet(event)" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 px-3 rounded shadow text-xs no-underline">Open Sheet</a>
                     </div>
 
                     <div class="overflow-x-auto">
@@ -5320,6 +5323,7 @@ HTML_TEMPLATE = """
                         <span class="text-sm font-semibold text-gray-700">Record Load Ads:</span>
                         <input type="text" id="sheetName_LoadAdsExt" placeholder="Tên Sheet..." class="border p-2 rounded text-sm w-48 outline-none">
                         <button id="btnRecord_LoadAdsExt" onclick="toggleRecord('LoadAdsExt')" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 px-3 rounded shadow text-xs">Start Record</button>
+                        <a id="btnOpenSheet_LoadAdsExt" href="{{ load_ads_sheet_url }}" target="_blank" rel="noopener" onclick="return openLoadAdsSheet(event)" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 px-3 rounded shadow text-xs no-underline">Open Sheet</a>
                     </div>
 
                     <div class="overflow-x-auto">
@@ -6473,6 +6477,18 @@ HTML_TEMPLATE = """
         // browser the page asks for a location itself (save picker, or a
         // normal download where the picker is not available).
         var packageNativeFileDialog = {{ 'true' if native_file_dialog else 'false' }};
+        // Load Ads "Open Sheet": a browser follows the link itself; the desktop
+        // window cannot open new tabs, so the server opens the default browser.
+        function openLoadAdsSheet(event) {
+            if (!packageNativeFileDialog) return true;
+            event.preventDefault();
+            const url = event.currentTarget.href;
+            fetch('/api/load-ads/open-sheet', { method: 'POST' })
+                .then(r => r.json())
+                .then(data => { if (!data.ok) window.open(url, '_blank'); })
+                .catch(() => window.open(url, '_blank'));
+            return false;
+        }
         async function exportQuickFilters() {
             const platform = packageQuickFilterEditorPlatform;
             const filters = packageQuickFilterDraft.map(f => ({ ...f, tag: platform === 'ios' ? '' : f.tag }));
@@ -13454,6 +13470,7 @@ def index():
         package_quick_filters={p: _load_package_quick_filters(p)[0] for p in PACKAGE_QUICK_FILTER_PLATFORMS},
         package_quick_filter_defaults={p: _default_package_quick_filters(p) for p in PACKAGE_QUICK_FILTER_PLATFORMS},
         native_file_dialog=bool(webview and getattr(webview, "windows", None)),
+        load_ads_sheet_url=LOAD_ADS_SHEET_URL,
         ui_zoom_px=round(16 * ui_zoom, 2),
         ui_default_zoom=UI_DEFAULT_ZOOM,
         default_event_names=sorted(event_specific_params.keys()),
@@ -14068,6 +14085,24 @@ def compare_config_check(log_cfg, sheet_values, fallback=()):
 config_check_cache = {}
 config_check_cache_lock = threading.Lock()
 CONFIG_CHECK_CACHE_SIZE = 8
+
+
+@app.post('/api/load-ads/open-sheet')
+def api_load_ads_open_sheet():
+    """Open the Load Ads spreadsheet in the default browser (desktop app only).
+
+    The URL is fixed on the server; nothing from the request is opened. Without
+    an app window (the page is in a browser, maybe on another machine) the
+    page opens the link itself.
+    """
+    if not (webview and getattr(webview, "windows", None)):
+        return jsonify({"ok": False})
+    try:
+        import webbrowser
+        opened = bool(webbrowser.open(LOAD_ADS_SHEET_URL, new=2))
+    except Exception:
+        opened = False
+    return jsonify({"ok": opened})
 
 
 @app.post('/api/config-check')
