@@ -58,5 +58,27 @@
       "Prado - MAX\t2.0.1",
       "Voodoo Adapter\t5.5.0.0"    
     ]
+  },
+  "C-195-iOS": {
+    "platform": "ios",
+    "lines": [
+      "Kidoz Adapter\t3.0.0",
+      "Kidoz SDK\t11.0.0",
+      "Yeahmobi/ Maticoo Adapter\t2.3.3",
+      "Yeahmobi/ Maticoo SDK\t2.3.3",
+      "TaurusX SDK\t1.21.1",
+      "TaurusX Adapter\t1.21.1",
+      "Odeeo SDK\t3.12.3",
+      "AppMetrica Analytics\t7.0.0",
+      "Google UMP SDK\t3.1.0",
+      "Ascendx adapter\t1.1.1",
+      "Adjust/AdjustGoogleOd\t5.9.0",
+      "Mobilefuse - MAX\t1.13.1.0",
+      "Ascendx - MAX\t1.11.1",
+      "Yeahmobi/ Maticoo - MAX\t2.3.3",
+      "TaurusX - MAX\t1.21.1",
+      "Prado - MAX\t3.0.0",
+      "Voodoo Adapter\t5.10.0"
+    ]
   }
 }

@@ -19,6 +19,7 @@
     "native": "pod:KidozSDK"
   },
   "Odeeo": {
+    "adapter": "pod:OdeeoSDK",
     "native": "pod:OdeeoSDK"
   },
   "Prado - MAX": {
