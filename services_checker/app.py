@@ -649,61 +649,25 @@ def _is_skip_value(value):
 NOT_CHECKED_AUTO = {"gitlab"}
 
 
-# --- iOS dependencies report (ios_dependencies.txt written by the iOS build) ---
-# Section title -> source prefix used in dependencies_ios_report_mapping.json.
-_IOS_REPORT_SECTIONS = {"cocoapods": "pod", "swift packages": "spm", "linked swift package products": "spm"}
-_IOS_REPORT_ROW = re.compile(r"^(\S+)\s+(\S+)")
+_PODFILE_POD_LINE = re.compile(r"""^\s*pod\s+['"]([^'"]+)['"]\s*(?:,\s*['"]([^'"]+)['"])?""")
 
 
-def _ios_package_version(version):
-    """Swift packages only allow x.y.z, so vendors squeeze their version in it:
-    AppLovin MAX adapters "308020000.0.0" -> "3.8.2.0.0" (two digits per part),
-    Pangle "8.5.0-release.6" -> "8.5.0.6"."""
-    text = str(version or "").strip()
-    packed = re.fullmatch(r"(\d{5,})\.0\.0", text)
-    if packed:
-        digits = packed.group(1)
-        digits = digits.zfill(len(digits) + len(digits) % 2)
-        return ".".join(str(int(digits[k:k + 2])) for k in range(0, len(digits), 2))
-    return re.sub(r"-release\.(\d+)$", r".\1", text)
-
-
-def _ios_version_key(version):
-    """"5.17.0" (Swift package) and "5.17.0.0" (sheet, CocoaPods) are the same version."""
-    return re.sub(r"(?:\.0+)+$", "", str(version or "").strip())
-
-
-def parse_ios_dependencies_report(report_text):
-    """Read ios_dependencies.txt: the CocoaPods (Podfile.lock) and Swift packages
-    (Package.resolved) tables become "pod:Name" / "spm:name" -> [version].
-    "Linked Swift package products" (newer reports) names the modules really
-    linked from a package, e.g. "spm:AdjustGoogleOdmPlugin" from ios_sdk.
-
-    The embedded frameworks table is not used: many vendors ship a placeholder
-    version (1.0 / 0.0.0) there. Neither is "Declared iOS dependencies": it
-    also lists pods that a Swift package replaced.
-    """
+def parse_podfile_pods(podfile_text):
+    """Every `pod 'Name', 'version'` of a Podfile as a Dependencies report:
+    {"found": {"pod:Name": [version, ...]}, "modules": [], "pods": count}.
+    Comments are skipped; CocoaPods operators (~>, >=, =) are dropped."""
     found = {}
-    project = ""
-    prefix = ""
-    for raw_line in str(report_text or "").splitlines():
-        line = raw_line.strip()
-        title = re.fullmatch(r"=====\s*(.*?)\s*=====", line)
-        if title:
-            name = title.group(1).casefold()
-            prefix = next((value for key, value in _IOS_REPORT_SECTIONS.items() if name.startswith(key)), "")
+    for line in str(podfile_text or "").splitlines():
+        if line.strip().startswith("#"):
             continue
-        if line.startswith("App:") and not project:
-            project = line[len("App:"):].strip()
+        match = _PODFILE_POD_LINE.match(line.split("#", 1)[0])
+        if not match:
             continue
-        row = _IOS_REPORT_ROW.match(line) if prefix else None
-        if not row or row.group(1).endswith(":") or row.group(2) == "Version":
-            continue
-        version = _ios_package_version(row.group(2))
-        versions = found.setdefault(f"{prefix}:{row.group(1)}", [])
-        if version not in versions:
+        version = re.sub(r"^[~><=!\s]+", "", (match.group(2) or "").strip()).strip()
+        versions = found.setdefault("pod:" + match.group(1).strip(), [])
+        if version and version not in versions:
             versions.append(version)
-    return {"platform": "ios", "found": found, "modules": [], "configuration": "", "project": project}
+    return {"found": found, "modules": [], "pods": len(found)}
 
 
 def _dependency_expected_rows(expected_text):
@@ -753,12 +717,7 @@ def _init_columns(name, auto, mapping=None):
 
 
 def _active_init_columns(name, values, auto, mapping=None):
-    """Init columns that really have a version to look for ("Skip" and empty excluded).
-
-    A row with "Removed" has no init: the file check shows the library is gone,
-    and the game log never prints a line to wait for."""
-    if any(str(value or "").strip().casefold() == "removed" for value in values[:2]):
-        return []
+    """Init columns that really have a version to look for ("Skip" and empty excluded)."""
     active = []
     for column in _init_columns(name, auto, mapping):
         value = values[0 if column == "adapter" else 1]
@@ -886,15 +845,13 @@ def _lookup_dependency_value(source, report, apk):
         return "Dependencies", versions
     if report is None:
         return None
-    is_ios = (report or {}).get("platform") == "ios"
+    label = "Podfile" if source.startswith("pod:") else "Dependencies"
     versions = []
     for artifact in source.split("|"):
         for version in found.get(artifact.strip(), []):
-            # iOS: the same SDK can be listed as a pod and as a Swift package.
-            known = [_ios_version_key(item) for item in versions] if is_ios else versions
-            if (_ios_version_key(version) if is_ios else version) not in known:
+            if version not in versions:
                 versions.append(version)
-    return "Dependencies", versions
+    return label, versions
 
 
 def _dependency_init(name, init):
@@ -925,7 +882,7 @@ def combine_dependency_status(file_status, init):
     return init_status or ""
 
 
-# iOS sheet: only "SDK Check" (dependencies file + game log) and "Checker" (file) rows are checked;
+# iOS sheet: only "SDK Check" (game log) and "Checker" (Podfile) rows are checked;
 # other Auto values (BrightSDK, Gitlab, Game, ...) stay empty like Gitlab rows.
 IOS_CHECKED_AUTO = {"sdk check", "checker", "podfile"}
 
@@ -974,8 +931,8 @@ def compare_dependencies_report(report, expected_text, mapping, apk=None, init=N
                     continue
                 source = entry.get(column, "")
                 if not source:
-                    # iOS: a value the dependencies file cannot show is left
-                    # as is (no NO MAPPING).
+                    # iOS: only what the Podfile preset lists is checked; a
+                    # value with no pod is left as is (no NO MAPPING).
                     if not _is_init_row(auto) and not skip_unmapped:
                         checks.append({"column": label, "source": "", "artifact": "", "expected": expected,
                                        "actual": "", "status": "NO MAPPING"})
@@ -989,9 +946,6 @@ def compare_dependencies_report(report, expected_text, mapping, apk=None, init=N
                 if expected.casefold() == "removed":
                     status = "PASSED" if not actual_versions else "FAILED"
                 elif actual_versions == [expected]:
-                    status = "PASSED"
-                elif ((report or {}).get("platform") == "ios"
-                      and [_ios_version_key(value) for value in actual_versions] == [_ios_version_key(expected)]):
                     status = "PASSED"
                 else:
                     status = "FAILED"
@@ -1559,8 +1513,8 @@ HTML_TEMPLATE = """
                     </div>
                     <div data-dependencies-platform="ios" class="hidden">
                     <div class="mb-4">
-                        <label for="dependencies_ios_file" class="block text-sm font-medium text-gray-700 mb-1">iOS dependencies report (ios_dependencies.txt):</label>
-                        <input type="file" name="ios_dependencies_file" id="dependencies_ios_file" class="file-input" accept=".txt,.log,text/plain">
+                        <label for="dependencies_podfile_file" class="block text-sm font-medium text-gray-700 mb-1">Podfile (rows marked "Checker" are read from it, rows marked "SDK Check" from the game log; other rows stay empty):</label>
+                        <input type="file" name="podfile_file" id="dependencies_podfile_file" class="file-input">
                     </div>
                     </div>
                     <div class="mb-4">
@@ -2164,7 +2118,7 @@ HTML_TEMPLATE = """
                 } else if (check.status === 'FAILED') {
                     if (check.column === 'Permission') parts.push('Permission not found in APK');
                     else if (String(check.expected).toLowerCase() === 'removed') parts.push(`${check.column}: still present ${check.actual} (expected Removed)`);
-                    else if (check.actual === 'Not found') parts.push(`${check.column}: not found in ${check.source === 'APK' ? 'APK' : 'dependencies'} (expected ${check.expected})`);
+                    else if (check.actual === 'Not found') parts.push(`${check.column}: not found in ${check.source === 'APK' ? 'APK' : (check.source === 'Podfile' ? 'Podfile' : 'dependencies')} (expected ${check.expected})`);
                     else parts.push(`${check.column}: found ${check.actual}, expected ${check.expected}`);
                 }
             });
@@ -2281,7 +2235,7 @@ HTML_TEMPLATE = """
             rows.forEach(row => { if (row.init) initCounts[row.init.status] = (initCounts[row.init.status] || 0) + 1; });
             const source = [data.project, data.configuration].filter(Boolean).join(' ');
             const files = [];
-            if (data.filename) files.push(`<strong>${escapeHtml(data.filename)}</strong>` + (source ? ` (${escapeHtml(source)}, ${escapeHtml(data.library_count)} libraries)` : ''));
+            if (data.filename) files.push(`<strong>${escapeHtml(data.filename)}</strong>` + (source ? ` (${escapeHtml(source)}, ${escapeHtml(data.library_count)} libraries)` : (data.platform === 'ios' ? ` (${escapeHtml(data.library_count)} pods)` : '')));
             if (data.sdk_log && !data.sdk_log.error) files.push('<strong>Game log</strong>');
             if (data.apk_filename) files.push(`<strong>${escapeHtml(data.apk_filename)}</strong>` + (data.apk_package ? ` (${escapeHtml(data.apk_package)})` : ''));
             dependenciesSummaryDiv.innerHTML =
@@ -2412,13 +2366,13 @@ HTML_TEMPLATE = """
                     // Only the iOS file goes with an iOS check.
                     formData.delete('dependencies_file');
                     formData.delete('apk_file');
-                    if (!document.getElementById('dependencies_ios_file').files.length && !useLog) {
+                    if (!document.getElementById('dependencies_podfile_file').files.length && !useLog) {
                         hideSpinner(dependenciesSpinner);
-                        showMessage('Select an iOS dependencies file, or tick the game log check.', 'error');
+                        showMessage('Select a Podfile, or tick the game log check.', 'error');
                         return;
                     }
                 } else {
-                    formData.delete('ios_dependencies_file');
+                    formData.delete('podfile_file');
                     const hasReport = document.getElementById('dependencies_file_scan').files.length > 0;
                     const hasApk = document.getElementById('dependencies_apk_file').files.length > 0;
                     if (!hasReport && !hasApk && !useLog) {
@@ -2983,11 +2937,10 @@ GRADLE_LIB_MAPPING_FILENAME = "gradle_lib_mapping.json"
 PODFILE_LIB_MAPPING_FILENAME = "podfile_lib_mapping.json"
 DEPENDENCIES_CHECK_PRESETS_FILENAME = "dependencies_check_presets.json"
 DEPENDENCIES_LIB_MAPPING_FILENAME = "dependencies_lib_mapping.json"
-# iOS Dependencies check: its own presets/mapping, so the other tabs can change
-# or go away without touching it. The mapping reads ios_dependencies.txt; builds
-# up to 2.6.0 (12) read a Podfile with dependencies_ios_lib_mapping.json instead.
+# iOS Dependencies check: its own presets/mapping (copied from the Podfile and
+# SDK Check presets), so those tabs can change or go away without touching it.
 DEPENDENCIES_IOS_CHECK_PRESETS_FILENAME = "dependencies_ios_check_presets.json"
-DEPENDENCIES_IOS_LIB_MAPPING_FILENAME = "dependencies_ios_report_mapping.json"
+DEPENDENCIES_IOS_LIB_MAPPING_FILENAME = "dependencies_ios_lib_mapping.json"
 
 # Presets are live data. The Service Checker always refreshes these files when
 # its page starts, and the Reload buttons repeat the same operation. `main` is
@@ -3331,8 +3284,9 @@ def _normalize_dependencies_lib_mapping(payload):
             artifact = str(raw_value.get(column) or "").strip()
             # "a:b|c:d": the same library published under another name (renamed artifact).
             is_artifacts = artifact and all(part.strip().count(":") == 1 for part in artifact.split("|"))
-            # iOS: "pod:Name|spm:package", a CocoaPods pod or a Swift package.
-            if artifact == "skip" or artifact.startswith(("apk:", "manifest:", "module:")) or is_artifacts:
+            # "pod:Name" (or "pod:a|pod:b"): a CocoaPods pod of the iOS Podfile.
+            is_pods = artifact and all(part.strip().startswith("pod:") and len(part.strip()) > 4 for part in artifact.split("|"))
+            if artifact == "skip" or artifact.startswith(("apk:", "manifest:", "module:")) or is_artifacts or is_pods:
                 entry[column] = artifact
         # "init": columns also checked from the game log although the sheet row
         # is not marked "SDK Check" (e.g. a MAX adapter the log reports).
@@ -3754,8 +3708,8 @@ def _dependencies_platform(form):
 
 @app.route('/analyze_dependencies', methods=['POST'])
 def analyze_dependencies():
-    """Check a `gradle dependencies` report and/or an APK (Android), or an
-    ios_dependencies.txt (iOS), against the expected rows."""
+    """Check a `gradle dependencies` report and/or an APK (Android), or a
+    Podfile (iOS), against the expected rows."""
     platform = _dependencies_platform(request.form)
     if platform == "ios":
         return _analyze_dependencies_ios()
@@ -3828,23 +3782,20 @@ def analyze_dependencies():
 
 
 def _analyze_dependencies_ios():
-    """iOS: ios_dependencies.txt (pods and Swift packages) + "SDK Check" rows from
-    the game log, with the iOS presets/mapping (dependencies_ios_*.json)."""
-    report_file = request.files.get('ios_dependencies_file')
-    has_report = report_file is not None and report_file.filename != ''
+    """iOS: Podfile rows (source Podfile) + "SDK Check" rows from the game log,
+    with the iOS presets/mapping (dependencies_ios_*.json)."""
+    podfile = request.files.get('podfile_file')
+    has_podfile = podfile is not None and podfile.filename != ''
     use_sdk_log = request.form.get('use_sdk_log', '') in {'1', 'true', 'on'}
-    if not has_report and not use_sdk_log:
-        return jsonify({'success': False, 'error': 'Select an iOS dependencies file, or tick the game log check.'})
+    if not has_podfile and not use_sdk_log:
+        return jsonify({'success': False, 'error': 'Select a Podfile, or tick the game log check.'})
     expected_text = request.form.get('expected_versions', '')
     try:
         report = None
-        if has_report:
-            report = parse_ios_dependencies_report(report_file.read().decode('utf-8', errors='replace'))
+        if has_podfile:
+            report = parse_podfile_pods(podfile.read().decode('utf-8', errors='replace'))
             if not report['found']:
-                return jsonify({
-                    'success': False,
-                    'error': 'No CocoaPods or Swift packages found in the file. Use ios_dependencies.txt from the iOS build (not a Podfile).',
-                })
+                return jsonify({'success': False, 'error': "No pods found in the Podfile (expected lines like pod 'Name', '1.0')."})
         include_inplay_audio = request.form.get('include_inplay_audio', '') in {'1', 'true', 'on'}
         mapping = _load_dependencies_lib_mapping("ios")
         init = (
@@ -3856,12 +3807,12 @@ def _analyze_dependencies_ios():
         return jsonify({
             'success': True,
             'platform': 'ios',
-            'filename': report_file.filename if has_report else '',
+            'filename': podfile.filename if has_podfile else '',
             'apk_filename': '',
             'apk_package': '',
             'apk_error': '',
             'configuration': '',
-            'project': (report or {}).get('project', ''),
+            'project': '',
             'library_count': len((report or {}).get('found') or {}),
             'modules': [],
             'extra_permissions': [],

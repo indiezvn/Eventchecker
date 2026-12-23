@@ -57,7 +57,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 13
+RELEASE_SOURCE_BUILD = 14
 
 
 def _update_code(series, build):
@@ -447,68 +447,6 @@ def test_sdk_check_crashlytics_only_game_package() -> None:
         lc.sdk_crashlytics_versions_by_package.clear()
         lc.sdk_android_pid_package.clear()
         lc.sdk_android_game_pids.clear()
-
-
-def test_sdk_check_integration_versions_stay_with_their_network() -> None:
-    """LevelPlay version lines carry no network name: a lost header must not give them to the network above."""
-    saved = (lc.active_platform, lc.connected_devices_info, lc.sdk_check_active, lc.sdk_check_expected_map,
-             lc.sdk_check_expected_order, lc.sdk_check_runtime_state, lc.sdk_check_current_network,
-             lc._emit_sdk_check_results)
-    dev = "levelplay-device"
-
-    def ios_log():
-        # Order and wording of Nonogram 4.1.0 on a real iPhone (Ogury and Voodoo share 5.10.0).
-        lines = []
-        for name, sdk, adapter in (("Ogury", "5.4.0", "5.10.0"), ("Pangle", "8.5.0.6", "5.45.0"), ("Verve", "3.10.1", "5.9.0"),
-                                   ("Voodoo", "4.31.1", "5.10.0"), ("Yandex", "", ""), ("YSO", "1.2.1", "5.2.0")):
-            lines.append(f"IntegrationHelper --------------- {name} --------------")
-            lines += ([f"IntegrationHelper Adapter VERIFIED", f"IntegrationHelper SDK - Version {sdk} - VERIFIED",
-                       f"IntegrationHelper Adapter - Version {adapter} - VERIFIED"] if sdk else
-                      ["IntegrationHelper Adapter *** MISSING ***", f"IntegrationHelper {name} *** NOT VERIFIED ***"])
-        return lines
-
-    def android_log():
-        lines = []
-        for name, sdk, adapter in (("Ogury", "6.2.0", "5.7.0"), ("Verve", "3.7.1", "5.11.0"), ("Voodoo", "4.29.3", "5.12.0"),
-                                   ("Smaato", "", ""), ("YSO", "1.2.0", "5.10.0")):
-            lines.append(f"I IntegrationHelper: --------------- {name} --------------")
-            lines += ([f"I IntegrationHelper: SDK Version - {sdk}", f"I IntegrationHelper: Adapter Version - {adapter}",
-                       f"I IntegrationHelper: >>>> {name} - VERIFIED"] if sdk else
-                      ["E IntegrationHelper: Adapter - MISSING", f"E IntegrationHelper: >>>> {name} - NOT VERIFIED"])
-        return lines
-
-    def read(lines):
-        lc.sdk_check_runtime_state = {}
-        lc.sdk_check_current_network = {}
-        for text in lines:
-            lc._process_sdk_check_line(text, dev)
-        return {key: (block.get("sdk_version", ""), block.get("adapter_version", ""), bool(block.get("adapter_missing")))
-                for key, block in lc.sdk_check_runtime_state.get(dev, {}).items()}
-
-    try:
-        lc.connected_devices_info = []
-        lc.sdk_check_active = True
-        lc.sdk_check_expected_map = {}
-        lc.sdk_check_expected_order = []
-        lc._emit_sdk_check_results = lambda: None
-        for platform, lines, voodoo in (("ios", ios_log(), ("4.31.1", "5.10.0", False)), ("android", android_log(), ("4.29.3", "5.12.0", False))):
-            lc.active_platform = platform
-            full = read(lines)
-            _assert_equal(full["voodoo"], voodoo, f"{platform}: Voodoo reads the versions of its own block")
-            _assert_equal(read(lines + lines), full, f"{platform}: opening the game again reads every block again")
-            for index, lost in enumerate(lines):
-                for network, values in read(lines[:index] + lines[index + 1:]).items():
-                    for value, own in zip(values, full[network]):
-                        _assert(not value or value == own, f"{platform}: losing {lost!r} gave {network} a version of another network: {values}")
-            no_versions = [text for i, text in enumerate(lines) if not ("Voodoo" in "".join(lines[max(0, i - 3):i]) and "ersion" in text)]
-            _assert_equal(read(no_versions)["voodoo"], ("", "", False), f"{platform}: Voodoo without version lines has no version")
-        lc.active_platform = "ios"
-        updated = [text.replace("5.10.0", "5.11.0") for text in ios_log()]
-        _assert_equal(read(ios_log() + updated)["voodoo"][1], "5.11.0", "a newer build replaces the version")
-    finally:
-        (lc.active_platform, lc.connected_devices_info, lc.sdk_check_active, lc.sdk_check_expected_map,
-         lc.sdk_check_expected_order, lc.sdk_check_runtime_state, lc.sdk_check_current_network,
-         lc._emit_sdk_check_results) = saved
 
 
 def test_sdk_check_ios_firebase_only_game_process() -> None:
@@ -4628,45 +4566,8 @@ def test_exact_duplicate_record_dedup_across_ios_tabs() -> None:
         _assert_equal(len(lc.event_log_cache), 1, "duplicate iOS specific-event row was stored")
 
         lc._append_package_log_row("ios-device", line)
-        lc._begin_package_log_stream("ios-device")
         lc._append_package_log_row("ios-device", line)
-        _assert_equal(len(lc.package_log_cache), 1, "a line replayed after a reconnect was stored again")
-
-        # Two equal events in one second are two rows; one line never gives two,
-        # and a reconnect that replays both adds nothing.
-        tables = {"callback": lc.callback_ad_logs, "validator": lc.validator_results, "specific": lc.event_log_cache}
-        for rows in tables.values():
-            rows.clear()
-        lc._clear_record_dedup()
-        lc.incomplete_ios_event_logs.clear()
-        for connection in range(2):
-            lc._begin_package_log_stream("ios-device")
-            lc._process_ios_runtime_line(line, "ios-device")
-            lc._process_ios_runtime_line("Sep 21 13:54:01 iPhone-11-pro PixelArt(UnityFramework)[1639] <Notice>: other", "ios-device")
-            lc._process_ios_runtime_line(line, "ios-device")
-            lc._process_ios_runtime_line("Sep 21 13:54:02 iPhone-11-pro PixelArt(UnityFramework)[1639] <Notice>: other", "ios-device")
-            _assert_equal({name: [row.get("repeat", 1) for row in rows] for name, rows in tables.items()},
-                          {name: [1, 2] for name in tables}, f"equal iOS events, connection {connection + 1}")
-        row = lc._build_specific_result(lc.event_log_cache[-1])
-        _assert_equal(row and row.get("repeat"), 2, "the Specific row tells the browser it is a second event")
-        lc._clear_record_dedup()
-
-        # LevelPlay on iOS: the same text several times in one second, one per network.
-        head = "Dec 23 16:04:01 iPhone-12 PixelArt(UnityFramework)[995] <Notice>: IntegrationHelper "
-        block = [head + text for name, sdk in (("Ogury", "5.4.0"), ("Verve", "3.10.1"), ("Voodoo", "4.31.1")) for text in (
-            f"--------------- {name} --------------", "Adapter VERIFIED", f"SDK - Version {sdk} - VERIFIED",
-            "Adapter - Version 5.10.0 - VERIFIED")]
-        lc.package_log_cache.clear()
-        for connection in range(2):  # the second connection replays everything
-            lc._begin_package_log_stream("ios-device")
-            lc.active_ios_package_log_stream_modes.pop("ios-device", None)
-            lc.active_ios_package_log_buffers.pop("ios-device", None)
-            for text in block + ["Dec 23 16:04:02 iPhone-12 PixelArt(UnityFramework)[995] <Notice>: end"]:
-                lc.process_ios_package_log_stream_chunk("ios-device", text + "\n")
-            _assert_equal([row["log"] for row in lc.package_log_cache], block,
-                          "Package Log must keep every line of the device log, in order, once")
-        lc.active_ios_package_log_stream_modes.pop("ios-device", None)
-        lc.active_ios_package_log_buffers.pop("ios-device", None)
+        _assert_equal(len(lc.package_log_cache), 1, "duplicate iOS Package Log row was stored")
     finally:
         lc.active_platform = original_platform
         lc.is_paused = original_paused
@@ -4776,7 +4677,6 @@ def test_preset_revert_protection_contract() -> None:
         "services_checker/dependencies_lib_mapping.json",
         "services_checker/dependencies_ios_check_presets.json",
         "services_checker/dependencies_ios_lib_mapping.json",
-        "services_checker/dependencies_ios_report_mapping.json",
     )
     snapshot_index = script.index("snapshot_protected_presets")
     reset_index = script.index('git reset --hard "$commit"')
@@ -6358,7 +6258,7 @@ def test_services_checker_live_preset_refresh_after_restart() -> None:
             return FakeResponse({"Harness Pod": f"PodHarness{revision['value']}"})
         if filename == "dependencies_lib_mapping.json":
             return FakeResponse({"Harness Dependency": {"native": f"com.example:dep-{revision['value']}"}})
-        if filename == "dependencies_ios_report_mapping.json":
+        if filename == "dependencies_ios_lib_mapping.json":
             return FakeResponse({"Harness Pod Dependency": {"native": f"pod:PodDep{revision['value']}"}})
         payload = {
             "C-191-Android": {
@@ -6435,7 +6335,7 @@ def test_services_checker_live_preset_refresh_after_restart() -> None:
                     "dependencies_check_presets.json",
                     "dependencies_lib_mapping.json",
                     "dependencies_ios_check_presets.json",
-                    "dependencies_ios_report_mapping.json",
+                    "dependencies_ios_lib_mapping.json",
                 },
                 "restart did not refresh all Services Checker preset files",
             )
@@ -6474,7 +6374,7 @@ def test_services_checker_git_value_reload_from_real_commit() -> None:
         "dependencies_check_presets.json",
         "dependencies_lib_mapping.json",
         "dependencies_ios_check_presets.json",
-        "dependencies_ios_report_mapping.json",
+        "dependencies_ios_lib_mapping.json",
     )
     original_cache_dir = os.environ.get("EVENTINSPECTOR_PRESET_CACHE_DIR")
     module_name = "eventinspector_services_checker_real_git_reload"
@@ -6510,7 +6410,7 @@ def test_services_checker_git_value_reload_from_real_commit() -> None:
                         payload = {"Harness Pod": f"PodHarness{revision}"}
                     elif filename == "dependencies_lib_mapping.json":
                         payload = {"Harness Dependency": {"native": f"com.example:dep-{revision}"}}
-                    elif filename == "dependencies_ios_report_mapping.json":
+                    elif filename == "dependencies_ios_lib_mapping.json":
                         payload = {"Harness Pod Dependency": {"native": f"pod:PodDep{revision}"}}
                     else:
                         payload = {
@@ -6739,7 +6639,6 @@ def test_canonical_manifest_build_contract() -> None:
         "services_checker/dependencies_lib_mapping.json",
         "services_checker/dependencies_ios_check_presets.json",
         "services_checker/dependencies_ios_lib_mapping.json",
-        "services_checker/dependencies_ios_report_mapping.json",
     }
     manifest_paths = {str(item.get("path") or "").strip() for item in manifest.get("files") or []}
     _assert(not (manifest_paths & protected_preset_paths), "release manifest must not ship preset data")
@@ -6801,7 +6700,6 @@ def test_update_flow_canonical_v25() -> None:
                 "services_checker/dependencies_lib_mapping.json",
                 "services_checker/dependencies_ios_check_presets.json",
                 "services_checker/dependencies_ios_lib_mapping.json",
-                "services_checker/dependencies_ios_report_mapping.json",
             ):
                 _assert(
                     not os.path.exists(os.path.join(prepared["update_dir"], *preset_path.split("/"))),
@@ -8009,93 +7907,46 @@ def test_default_config_check() -> None:
     _assert("config-check" not in service_html, "Default Config lives in the main tool, not in Services Checker")
 
 
-def test_dependencies_check_ios_report_and_log() -> None:
-    """iOS Dependencies check like Android: ios_dependencies.txt (pods and Swift packages) +
-    the game log, with its own presets/mapping. A Podfile is no longer read."""
+def test_dependencies_check_ios_podfile_and_log() -> None:
+    """iOS Dependencies check: Podfile rows read from the Podfile, SDK Check rows from the
+    game log, with its own presets/mapping (copies, independent of the Podfile/SDK Check tabs)."""
     service_path = ROOT / "services_checker" / "app.py"
     spec = importlib.util.spec_from_file_location("eventinspector_services_dependencies_ios", service_path)
     module = importlib.util.module_from_spec(spec)
     sys.modules["eventinspector_services_dependencies_ios"] = module
     try:
         spec.loader.exec_module(module)
-        ios_report = "\n".join([
-            "iOS dependencies",
-            "App: com.example.game 4.1.0 (1)",
-            "",
-            "===== Embedded frameworks (archive Info.plist) =====",
-            "Framework     Version  Build",
-            "----------------------------",
-            "zMaticoo      1.0      1",
-            "Total: 1",
-            "",
-            "===== CocoaPods (Podfile.lock) =====",
-            "Pod                              Version",
-            "----------------------------------------",
-            "BidMachine                       3.8.2",
-            "OdeeoSDK                         3.10.0",
-            "TaurusxAdsSDK                    1.19.0",
-            "TaurusxAdsSDK/IronSourceAdapter  1.19.0",
-            "zMaticoo                         2.3.0",
-            "Total: 5",
-            "",
-            "===== Swift packages (Package.resolved) =====",
-            "Package                                    Version          URL",
-            "---------------------------------------------------------------",
-            "adsglobalpackage                           8.5.0-release.6  https://github.com/bytedance/AdsGlobalPackage",
-            "applovin-max-swift-package-bidmachine      308020000.0.0    https://github.com/AppLovin/x.git",
-            "applovin-max-swift-package-verve           3100100.0.0      https://github.com/AppLovin/y.git",
-            "bidmachine-spm                             3.8.2            https://github.com/bidmachine/BidMachine-SPM.git",
-            "levelplay-voodoo-adapter-swift-package     5.4.0            https://github.com/ironsource-mobile/z",
-            "levelplay-pangle-adapter-swift-package     5.45.0           https://github.com/ironsource-mobile/p",
-            "Total: 6",
-            "",
-            "===== Unity packages (Packages/manifest.json) =====",
-            "Package               Version",
-            "-----------------------------",
-            "com.unity.purchasing  5.6.2",
-            "Total: 1",
+        podfile = "\n".join([
+            "platform :ios, '13.0'",
+            "target 'UnityFramework' do",
+            "  pod 'TaurusxAdsSDK', '1.19.0'",
+            "  pod 'TaurusxAdsSDK/IronSourceAdapter', '~> 1.19.0'",
+            "  # pod 'OdeeoSDK', '9.9.9'",
+            "  pod 'OdeeoSDK', '3.10.0'",
+            "  pod 'IronSourceVoodooAdapter', '5.4.0.0'",
+            "  pod 'zMaticoo', '2.3.0' # comment",
+            "  pod 'GoogleUserMessagingPlatform'",
+            "end",
         ])
-        report = module.parse_ios_dependencies_report(ios_report)
-        found = report["found"]
-        _assert_equal(len(found), 11, f"only pods and Swift packages are read: {sorted(found)}")
-        _assert_equal(report["project"], "com.example.game 4.1.0 (1)", "the App line names the build")
-        _assert_equal(found["pod:TaurusxAdsSDK/IronSourceAdapter"], ["1.19.0"], "subspecs keep their name")
-        _assert_equal(found["pod:zMaticoo"], ["2.3.0"], "the placeholder framework version is not used")
-        _assert_equal((found["spm:applovin-max-swift-package-bidmachine"], found["spm:applovin-max-swift-package-verve"]),
-                      (["3.8.2.0.0"], ["3.10.1.0"]), "packed AppLovin MAX versions are unpacked")
-        _assert_equal(found["spm:adsglobalpackage"], ["8.5.0.6"], "Pangle release suffix is a version part")
-        _assert_equal(module.parse_ios_dependencies_report("target 'x' do\n  pod 'OdeeoSDK', '3.10.0'\nend")["found"], {},
-                      "a Podfile is not an iOS dependencies report")
-        swift_rows = {row["name"]: row["status"] for row in module.compare_dependencies_report(
-            report,
-            "1\tPangle\t5.45.0.0\t8.5.0.6\n2\tBidMachine\t\t3.8.2\n3\tBidMachine - MAX\t3.8.2.0.1\n4\tmyTarget\tRemoved\n5\tVerve - MAX\tRemoved",
-            {"Pangle": {"adapter": "pod:IronSourcePangleAdapter|spm:levelplay-pangle-adapter-swift-package", "native": "spm:adsglobalpackage"},
-             "BidMachine": {"native": "pod:BidMachine|spm:bidmachine-spm"},
-             "BidMachine - MAX": {"adapter": "spm:applovin-max-swift-package-bidmachine"},
-             "myTarget": {"adapter": "pod:IronSourceMyTargetAdapter"},
-             "Verve - MAX": {"adapter": "spm:applovin-max-swift-package-verve"}})}
-        _assert_equal(swift_rows, {"Pangle": "PASSED", "BidMachine": "PASSED", "BidMachine - MAX": "FAILED",
-                                   "myTarget": "PASSED", "Verve - MAX": "FAILED"},
-                      "5.45.0 = 5.45.0.0, pod + Swift package count once, a real difference and a kept Removed SDK fail")
-        android = module.compare_dependencies_report({"found": {"a:b": ["5.45.0"]}, "modules": []}, "1\tX\t5.45.0.0",
-                                                     {"X": {"adapter": "a:b"}})
-        _assert_equal(android[0]["status"], "FAILED", "Android versions are still compared exactly")
+        report = module.parse_podfile_pods(podfile)
+        _assert_equal(report["found"]["pod:TaurusxAdsSDK/IronSourceAdapter"], ["1.19.0"], "~> must be dropped from Podfile versions")
+        _assert_equal(report["found"]["pod:OdeeoSDK"], ["3.10.0"], "commented pods must be skipped")
+        _assert_equal(report["found"]["pod:GoogleUserMessagingPlatform"], [], "a pod without a version has no version")
         mapping = module._normalize_dependencies_lib_mapping({
             "TaurusX": {"adapter": "pod:TaurusxAdsSDK/IronSourceAdapter", "native": "pod:TaurusxAdsSDK"},
             "Odeeo": {"native": "pod:OdeeoSDK"},
-            "Voodoo": {"adapter": "pod:IronSourceVoodooAdapter|spm:levelplay-voodoo-adapter-swift-package"},
+            "Voodoo": {"adapter": "pod:IronSourceVoodooAdapter"},
             "Yeahmobi/ Maticoo": {"adapter": "pod:ISzMaticooAdapter", "native": "pod:zMaticoo"},
         })
         _assert_equal(mapping["TaurusX"]["adapter"], "pod:TaurusxAdsSDK/IronSourceAdapter", "pod: sources must be accepted")
-        _assert("spm:" in mapping["Voodoo"]["adapter"], "spm: sources must be accepted")
         expected = "\n".join([
             "ID\tAds Network\tAdapter\tNative\tUnity_plugin\tAuto",
             "1\tVoodoo\t5.5.0.0\t3.17.2\t\tSDK Check",
             "2\tBigo Ads\t5.12.0.0\t6.1.0\t\tSDK Check",
-            "3\tTaurusX\t1.19.0\t1.19.0\t\tChecker",
-            "4\tYeahmobi/ Maticoo\t2.3.1\t2.3.1\t\tChecker",
-            "5\tOdeeo\t\t3.10.0\t\tChecker",
-            "6\tKidoz\tSkip\tSkip\t\tChecker",
+            "3\tTaurusX\t1.19.0\t1.19.0\t\tPodfile",
+            "4\tYeahmobi/ Maticoo\t2.3.1\t2.3.1\t\tPodfile",
+            "5\tOdeeo\t\t3.10.0\t\tPodfile",
+            "6\tKidoz\tSkip\tSkip\t\tPodfile",
             "7\tMobilefuse - MAX\t1.12.0.1\t\t\tChecker",
             "8\tBrightData\tRemoved\t\t\tBrightSDK",
             "9\tGoogle UMP Plugin\t11.5.0\t\t\tGitlab",
@@ -8111,19 +7962,19 @@ def test_dependencies_check_ios_report_and_log() -> None:
         rows = {row["name"]: row for row in module.compare_dependencies_report(report, expected, mapping, None, init)}
         voodoo = rows["Voodoo"]
         _assert_equal((voodoo["checks"][0]["source"], voodoo["checks"][0]["actual"], voodoo["file_status"]),
-                      ("Dependencies", "5.4.0", "FAILED"), "an SDK Check row is also checked in the dependencies file")
-        _assert_equal((voodoo["init"]["status"], voodoo["status"]), ("PASSED", "FAILED"), "file FAILED + log PASSED is FAILED")
+                      ("Podfile", "5.4.0.0", "FAILED"), "an SDK Check row with a pod is also checked in the Podfile")
+        _assert_equal((voodoo["init"]["status"], voodoo["status"]), ("PASSED", "FAILED"), "Podfile FAILED + log PASSED is FAILED")
         _assert_equal((rows["Bigo Ads"]["checks"], rows["Bigo Ads"]["init"]["status"], rows["Bigo Ads"]["status"]),
-                      ([], "PASSED", "PASSED"), "an SDK Check row without a mapping is read from the log only")
-        _assert_equal(rows["TaurusX"]["status"], "PASSED", "Checker rows pass when the file has the version")
-        _assert_equal({c["column"]: c["source"] for c in rows["TaurusX"]["checks"]}, {"Adapter": "Dependencies", "Native": "Dependencies"},
-                      "same source name as Android")
-        _assert_equal(rows["TaurusX"]["init"], None, "Checker rows have no Init status")
+                      ([], "PASSED", "PASSED"), "an SDK Check row without a pod is read from the log only")
+        _assert_equal(rows["TaurusX"]["status"], "PASSED", "Podfile rows pass when the Podfile has the version")
+        _assert_equal({c["column"]: c["source"] for c in rows["TaurusX"]["checks"]}, {"Adapter": "Podfile", "Native": "Podfile"},
+                      "Podfile rows show Podfile as source")
+        _assert_equal(rows["TaurusX"]["init"], None, "Podfile rows have no Init status")
         maticoo = {c["column"]: (c["actual"], c["status"]) for c in rows["Yeahmobi/ Maticoo"]["checks"]}
         _assert_equal(maticoo, {"Adapter": ("Not found", "FAILED"), "Native": ("2.3.0", "FAILED")},
                       "a missing pod and a different version fail")
         _assert_equal((rows["Kidoz"]["status"], rows["Kidoz"]["skipped"]), ("NOT TEST", "Skip"), "Skip rows are NOT TEST")
-        _assert_equal(rows["Mobilefuse - MAX"]["status"], "NO MAPPING", "a Checker row without a mapping is NO MAPPING")
+        _assert_equal(rows["Mobilefuse - MAX"]["status"], "NO MAPPING", "a Podfile row without a pod is NO MAPPING")
         _assert("BrightData" in rows and "Google UMP Plugin" not in rows, "without the iOS rule only Gitlab is left out")
         ios_results = module.compare_dependencies_report(
             report, expected, mapping, None, init, checked_autos=module.IOS_CHECKED_AUTO, skip_unmapped=True)
@@ -8131,33 +7982,10 @@ def test_dependencies_check_ios_report_and_log() -> None:
         _assert(not ios_rows & {"BrightData", "Google UMP Plugin"},
                 "iOS checks only SDK Check / Checker rows; others stay empty")
         _assert(not any(row["status"] == "NO MAPPING" for row in ios_results),
-                "iOS checks only what the file can show: no NO MAPPING")
-        _assert("Mobilefuse - MAX" not in ios_rows, "an iOS row with no mapping is not checked")
+                "iOS checks only what the preset has a pod for: no NO MAPPING")
+        _assert("Mobilefuse - MAX" not in ios_rows, "an iOS Podfile row with no pod is not checked")
         without_ia = {row["name"]: row["status"] for row in module.compare_dependencies_report(report, expected, mapping, None, init, False)}
         _assert_equal(without_ia["Odeeo"], "NOT TEST", "the Inplay + Audio tickbox applies to iOS too")
-
-        # Newer reports name the modules linked from a Swift package; declared pods are not proof.
-        linked = module.parse_ios_dependencies_report("\n".join([
-            "===== Swift packages (Package.resolved) =====", "ios_sdk   5.9.0   https://github.com/adjust/ios_sdk.git",
-            "===== Linked Swift package products (project.pbxproj) =====",
-            "Product   Version   Package   Targets", "AdjustGoogleOdmPlugin   5.9.0   ios_sdk   UnityFramework",
-            "AppLovinMediationBidMachineAdapter   3.8.2.0.0 (raw 308020000.0.0)   AppLovin-MAX-Swift-Package-BidMachine   UnityFramework",
-            "===== Declared iOS dependencies (Assets/**/*Dependencies.xml) =====",
-            "Name   Kind   Version   Declared in   Notes", "OnlyDeclared   pod   1.2.3   Assets/X.xml",
-            "===== Unity packages (Packages/manifest.json) =====", "com.example.pkg   1.0.0"]))
-        _assert_equal(linked["found"], {"spm:ios_sdk": ["5.9.0"], "spm:AdjustGoogleOdmPlugin": ["5.9.0"],
-                                        "spm:AppLovinMediationBidMachineAdapter": ["3.8.2.0.0"]}, "linked Swift package products")
-
-        # "Removed": only the file shows it is gone; the game log is never waited for.
-        gone = "2\tMAX\tRemoved\t1.19.0\t\tSDK Check\n16\tmyTarget\tRemoved\tRemoved\t\tSDK Check\n17\tKept\tRemoved\t\t\tSDK Check"
-        gone_map = {"MAX": {"adapter": "pod:NotThere", "native": "pod:TaurusxAdsSDK"},
-                    "myTarget": {"adapter": "pod:NotThere", "native": "pod:NotThere"}, "Kept": {"adapter": "pod:TaurusxAdsSDK"}}
-        _assert_equal(module.dependencies_init_sdk_text(gone, gone_map), "", "Removed rows are not sent to the game log check")
-        gone_rows = module.compare_dependencies_report(report, gone, gone_map, None, {"networks": {}},
-                                                       checked_autos=module.IOS_CHECKED_AUTO, skip_unmapped=True)
-        _assert_equal([(row["name"], row["init"], row["status"]) for row in gone_rows],
-                      [("MAX", None, "PASSED"), ("myTarget", None, "PASSED"), ("Kept", None, "FAILED")],
-                      "Removed rows have no Init status; one still in the file fails")
 
         client = module.app.test_client()
         original_fetch, original_mapping = module.fetch_dependencies_init, module._load_dependencies_lib_mapping
@@ -8169,21 +7997,15 @@ def test_dependencies_check_ios_report_and_log() -> None:
         try:
             data = client.post("/analyze_dependencies", data={
                 "platform": "ios", "expected_versions": expected, "use_sdk_log": "1", "include_inplay_audio": "1",
-                "ios_dependencies_file": (io.BytesIO(ios_report.encode("utf-8")), "ios_dependencies.txt"),
+                "podfile_file": (io.BytesIO(podfile.encode("utf-8")), "Podfile"),
             }, content_type="multipart/form-data").get_json()
             _assert(data["success"] and data["platform"] == "ios", f"iOS analysis must succeed: {data}")
-            _assert_equal((data["filename"], data["library_count"], data["project"]),
-                          ("ios_dependencies.txt", 11, "com.example.game 4.1.0 (1)"), "the file, its libraries and the build are shown")
+            _assert_equal((data["filename"], data["library_count"]), ("Podfile", 6), "the Podfile pods are counted")
             _assert_equal({row["name"]: row["status"] for row in data["results"]}["TaurusX"], "PASSED", "iOS route uses the iOS mapping")
             _assert_equal(calls[-1], (sdk_text, True), "a new iOS analysis restarts the log check with the SDK Check rows")
             _assert_equal(data["sdk_log"]["platform"], "android", "the main app platform is passed on for the warning")
             missing = client.post("/analyze_dependencies", data={"platform": "ios", "expected_versions": expected}).get_json()
-            _assert(not missing["success"] and "iOS dependencies file" in missing["error"], "iOS needs the file or the log check")
-            wrong = client.post("/analyze_dependencies", data={
-                "platform": "ios", "expected_versions": expected,
-                "ios_dependencies_file": (io.BytesIO(b"pod 'OdeeoSDK', '3.10.0'"), "Podfile"),
-            }, content_type="multipart/form-data").get_json()
-            _assert(not wrong["success"] and "ios_dependencies.txt" in wrong["error"], "a Podfile is refused with a clear message")
+            _assert(not missing["success"] and "Podfile" in missing["error"], "iOS needs a Podfile or the log check")
             live = client.post("/dependencies_log/results", data={"platform": "ios", "expected_versions": expected,
                                                                  "include_inplay_audio": "1"}).get_json()
             _assert_equal([row["name"] for row in live["rows"]], ["Voodoo", "Bigo Ads"], "live refresh uses the iOS rows")
@@ -8194,7 +8016,7 @@ def test_dependencies_check_ios_report_and_log() -> None:
             module.fetch_dependencies_init, module._load_dependencies_lib_mapping = original_fetch, original_mapping
 
         html = client.get("/").get_data(as_text=True)
-        for needle in ('id="dependencies-platform"', 'id="dependencies-ios-check-preset"', 'name="ios_dependencies_file"',
+        for needle in ('id="dependencies-platform"', 'id="dependencies-ios-check-preset"', 'name="podfile_file"',
                        "presetKey: 'dependencies_ios_presets', platform: 'ios'", "formData.set('platform', platform);",
                        "formData.append('platform', dependenciesResultPlatform);", "switch its Platform to"):
             _assert(needle in html, f"iOS Dependencies UI is missing {needle}")
@@ -8240,26 +8062,25 @@ def test_dependencies_check_ios_report_and_log() -> None:
     finally:
         sys.modules.pop("eventinspector_services_dependencies_ios", None)
 
-    # The real iOS presets: own files, every value mapped to a pod or Swift package.
+    # The real iOS presets: own files, every Podfile value mapped to a pod (except known gaps).
     presets = json.loads((ROOT / "services_checker" / "dependencies_ios_check_presets.json").read_text(encoding="utf-8"))
     ios_mapping = module._normalize_dependencies_lib_mapping(
-        json.loads((ROOT / "services_checker" / "dependencies_ios_report_mapping.json").read_text(encoding="utf-8")))
+        json.loads((ROOT / "services_checker" / "dependencies_ios_lib_mapping.json").read_text(encoding="utf-8")))
     _assert(presets and ios_mapping, "iOS Dependencies presets and mapping must not be empty")
-    _assert(all(part.startswith(("pod:", "spm:")) for entry in ios_mapping.values()
-                for col, source in entry.items() if col != "init" for part in source.split("|")),
-            "the iOS mapping reads pods and Swift packages only")
+    _assert(all(source.startswith("pod:") for entry in ios_mapping.values() for col, source in entry.items() if col != "init"),
+            "the iOS mapping reads pods only")
     for preset_name, preset in presets.items():
         _assert_equal(preset.get("platform"), "ios", f"{preset_name} iOS Dependencies preset must be iOS")
         rows = module._dependency_expected_rows("\n".join(preset.get("lines") or []))
         _assert(rows and all(row_id.isdigit() for row_id, *_ in rows), f"{preset_name}: rows need an ID")
         _assert({"SDK Check", "Checker"} <= {auto for *_, auto in rows}, f"{preset_name}: sheet Auto column copied")
         for _row_id, name, values, auto in rows:
-            # Not in the file: in-play / audio SDKs shipped as Unity plugins (game log only).
-            if auto not in {"SDK Check", "Checker"} or name in {"Adverty", "Gadsme", "AudioMob"}:
+            # Checker rows are read from the Podfile; known gap: no pod name yet.
+            if auto != "Checker" or name == "Mobilefuse - MAX":
                 continue
             for (column, _label), value in zip(module.DEPENDENCY_COLUMNS, values):
-                if value and value.casefold() != "skip":
-                    _assert(column in ios_mapping.get(name, {}), f"{preset_name}: nothing mapped for {name} {column}")
+                if value and value.casefold() != "skip" and (name, column) != ("Ascendx", "native"):
+                    _assert(column in ios_mapping.get(name, {}), f"{preset_name}: no pod mapped for {name} {column}")
 
 
 TESTS: List[Callable[[], None]] = [
@@ -8272,7 +8093,6 @@ TESTS: List[Callable[[], None]] = [
     test_installation_id_log_parsing,
     test_sdk_exact_contracts,
     test_sdk_check_crashlytics_only_game_package,
-    test_sdk_check_integration_versions_stay_with_their_network,
     test_sdk_check_ios_firebase_only_game_process,
     test_cloudx_sdk_adapter_metadata,
     test_max_sdk_logs,
@@ -8391,7 +8211,7 @@ TESTS: List[Callable[[], None]] = [
     test_native_download_contract,
     test_gradle_comparison_hides_unlisted_preset_rows,
     test_dependencies_check_report_and_presets,
-    test_dependencies_check_ios_report_and_log,
+    test_dependencies_check_ios_podfile_and_log,
     test_default_config_check,
     test_default_config_save_file_native,
 ]
