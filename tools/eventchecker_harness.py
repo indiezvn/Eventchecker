@@ -8075,9 +8075,8 @@ def test_dependencies_check_ios_podfile_and_log() -> None:
         _assert(rows and all(row_id.isdigit() for row_id, *_ in rows), f"{preset_name}: rows need an ID")
         _assert({"SDK Check", "Checker"} <= {auto for *_, auto in rows}, f"{preset_name}: sheet Auto column copied")
         for _row_id, name, values, auto in rows:
-            # Checker rows are read from the Podfile; known gaps: no pod name yet
-            # (Adsurge: added in C-195-iOS, its pod comes later).
-            if auto != "Checker" or name in {"Mobilefuse - MAX", "Adsurge"}:
+            # Checker rows are read from the Podfile; known gap: no pod name yet.
+            if auto != "Checker" or name == "Mobilefuse - MAX":
                 continue
             for (column, _label), value in zip(module.DEPENDENCY_COLUMNS, values):
                 if value and value.casefold() != "skip" and (name, column) != ("Ascendx", "native"):
