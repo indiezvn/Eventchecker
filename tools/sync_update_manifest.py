@@ -38,6 +38,7 @@ PROTECTED_PRESET_PATHS = {
     "services_checker/dependencies_lib_mapping.json",
     "services_checker/dependencies_ios_check_presets.json",
     "services_checker/dependencies_ios_lib_mapping.json",
+    "services_checker/dependencies_ios_report_mapping.json",
 }
 
 

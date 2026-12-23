@@ -5,8 +5,8 @@
 # that number is MAJOR*100000 + MINOR*1000 + BUILD and must never go down.
 # The marker must stay the only vX.Y.Z(N) text in this file.
 APP_VERSION = "2.6.0"
-APP_BUILD = 12
-APP_UPDATE_MARKER = "v2.6.0(206012)"
+APP_BUILD = 13
+APP_UPDATE_MARKER = "v2.6.0(206013)"
 
 import csv
 import io
@@ -1585,7 +1585,10 @@ record_dedup_order = {
 
 
 def _accept_exact_record(bucket, device_id, raw_log, *identity_parts):
-    """Return False when this exact device record was already accepted.
+    """Return 0 when this exact device record was already accepted.
+
+    Otherwise return its occurrence number: 1, or 2, 3... when an iPhone
+    printed the same record again (see ``_begin_ios_log_line``).
 
     Callers may hold ``lock``; this helper uses its own small lock so it is
     safe for the background iOS reader and the socket/UI threads together.
@@ -1594,27 +1597,91 @@ def _accept_exact_record(bucket, device_id, raw_log, *identity_parts):
     collapse to one record.
     """
     if bucket not in record_dedup_seen:
-        return True
+        return 1
     key = (
         str(device_id or "").strip(),
         *(str(part or "").strip() for part in identity_parts),
         str(raw_log or "").strip(),
     )
     with record_dedup_lock:
+        occurrence = 1
+        line_number = ios_line_numbers.get(key[0])
+        if line_number is not None and bucket != "package":
+            counts = ios_record_counts.setdefault(key[0], {})
+            occurrence, counted_at = counts.pop((bucket, key), (0, None))
+            if counted_at != line_number:
+                occurrence += 1
+            counts[(bucket, key)] = (occurrence, line_number)
+            if len(counts) > IOS_RECORD_COUNT_LIMIT:
+                counts.pop(next(iter(counts)))
+            if occurrence > 1:
+                key += (occurrence,)
         seen = record_dedup_seen[bucket]
         if key in seen:
-            return False
+            return 0
         order = record_dedup_order[bucket]
         if order.maxlen and len(order) >= order.maxlen:
             seen.discard(order[0])
         order.append(key)
         seen.add(key)
-        return True
+        return occurrence
+
+
+# How often each exact line was read from the current log stream, per device.
+package_stream_line_counts = {}
+# The same for the event tabs on iOS: the physical line being processed, and
+# {(bucket, record): (occurrence, line it was last counted at)} per device.
+IOS_RECORD_COUNT_LIMIT = 30000
+ios_line_numbers = {}
+ios_record_counts = {}
+
+
+def _begin_package_log_stream(device_id):
+    """A new log process starts: lines it replays count from one again."""
+    device = str(device_id or "").strip()
+    with record_dedup_lock:
+        package_stream_line_counts.pop(device, None)
+        ios_record_counts.pop(device, None)
+
+
+def _begin_ios_log_line(device_id):
+    """The iOS reader moves to the next physical line.
+
+    One line can reach a tab through two paths and must give one row. The same
+    record on a later line is a second event: iOS syslog time has no
+    milliseconds, so two equal events in one second look identical.
+    """
+    device = str(device_id or "").strip()
+    with record_dedup_lock:
+        ios_line_numbers[device] = ios_line_numbers.get(device, 0) + 1
+
+
+def _package_line_occurrence(device_id, raw_text):
+    """Number of times the current stream has printed this exact line.
+
+    iOS syslog time has no milliseconds, so a game prints many identical lines
+    in one second (LevelPlay: "Adapter - Version 5.10.0" for several networks).
+    Those are separate records and must all be kept, in order. A reconnect
+    replays old lines from the first one, so they get the numbers they had
+    before and are still recognised as replays.
+    """
+    with record_dedup_lock:
+        counts = package_stream_line_counts.setdefault(str(device_id or "").strip(), {})
+        number = counts.pop(raw_text, 0) + 1
+        counts[raw_text] = number
+        if len(counts) > RECORD_DEDUP_LIMITS["package"]:
+            counts.pop(next(iter(counts)))
+        return number
 
 
 def _clear_record_dedup(bucket=None):
     names = (bucket,) if bucket else tuple(record_dedup_seen)
     with record_dedup_lock:
+        if "package" in names:
+            package_stream_line_counts.clear()
+        if bucket is None:
+            ios_line_numbers.clear()
+            ios_record_counts.clear()
         for name in names:
             if name not in record_dedup_seen:
                 continue
@@ -1625,14 +1692,17 @@ def _clear_record_dedup(bucket=None):
 def _append_callback_ad_row(row):
     """Append and emit a callback row only once for an exact source record."""
     with lock:
-        if not _accept_exact_record(
+        repeat = _accept_exact_record(
             "callback",
             row.get("device_id", ""),
             row.get("raw_log", ""),
             row.get("type", ""),
             row.get("event_name", ""),
-        ):
+        )
+        if not repeat:
             return False
+        if repeat > 1:
+            row["repeat"] = repeat
         _live_table_append("callback", row)
         snapshot = True
     return True
@@ -3968,14 +4038,17 @@ def process_price_rotation_log(log_entry, device_id):
         return
 
     with lock:
-        if not _accept_exact_record(
+        repeat = _accept_exact_record(
             "price_rotation",
             device_id,
             parsed.get("raw_log", ""),
             parsed.get("bidding_name", ""),
             parsed.get("type", ""),
-        ):
+        )
+        if not repeat:
             return
+        if repeat > 1:
+            parsed["repeat"] = repeat
         _live_table_append("price_rotation", parsed)
         snapshot = True
 
@@ -5001,7 +5074,7 @@ HTML_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:,"> <!-- Fix lỗi Favicon 404 -->
-    <title>Event Inspector v2.6.0 (12)</title>
+    <title>Event Inspector v2.6.0 (13)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
     <style>
@@ -5216,7 +5289,7 @@ HTML_TEMPLATE = """
                     <div>
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-xl font-bold text-gray-700">Event Inspector</h1>
-                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (12)</span>
+                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (13)</span>
                         </div>
                         <p class="text-sm text-gray-500">Integrates Load Ads & Event Validation.</p>
                     </div>
@@ -7377,7 +7450,8 @@ HTML_TEMPLATE = """
         function logRecordKey(record) {
             const device = String(record?.device_id || '').trim();
             const raw = String(record?.raw_log ?? record?.log ?? '').trim();
-            if (raw) return `${device}||${raw}`;
+            // `repeat` (2, 3...): the same record printed again by an iPhone.
+            if (raw) return `${device}||${record?.repeat || 1}||${raw}`;
             return `${device}||${JSON.stringify(record || {})}`;
         }
 
@@ -9137,7 +9211,8 @@ HTML_TEMPLATE = """
         function renderPackageHistoryRows(rows, append = false) {
             const tbody = document.getElementById('packageHistoryTableBody');
             if (!tbody) return;
-            const uniqueRows = dedupeLogRecords(rows);
+            // Identical lines in one second are separate records: show them all.
+            const uniqueRows = Array.isArray(rows) ? rows : [];
             if ((!uniqueRows || uniqueRows.length === 0) && !append) {
                 tbody.innerHTML = '<tr><td colspan="4" class="py-3 px-2 text-xs text-gray-500">No saved logs found for this filter.</td></tr>';
                 return;
@@ -16059,6 +16134,7 @@ def _process_ios_runtime_line(raw_line, device_id):
     if not line:
         return
 
+    _begin_ios_log_line(device_id)
     _safe_runtime_call("iOS Load Ads/MAX", process_load_ads_max_log, line, device_id)
     _safe_runtime_call("iOS Load Ads/Unity", process_load_ads_unity_log, line, device_id)
     _safe_runtime_call("iOS Load Ads Ext", process_load_ads_ext_log, line, device_id)
@@ -16547,10 +16623,13 @@ def process_event_validator_log(event_name, actual_params, json_string, log_entr
         
         details_html += format_json_html(actual_params)
         
-        if not _accept_exact_record("validator", device_id, log_entry, event_name, source):
+        repeat = _accept_exact_record("validator", device_id, log_entry, event_name, source)
+        if not repeat:
             return
         validator_seq += 1
         row = {"device_id": device_id, "event_name": event_name, "device_name": get_device_name(device_id), "status": status, "details": details_html, "raw_log": log_entry.strip(), "json_data": json_string, "source": source, "seq": validator_seq}
+        if repeat > 1:
+            row["repeat"] = repeat
         validator_results.append(row)
         # The UI receives only this new row (coalesced by live_table_emitter)
         # instead of the whole table on every event.
@@ -16605,7 +16684,10 @@ def _build_specific_result(item):
             # Show all params json
             details = format_json_html(params)
 
-        return {"device_id": item['device_id'], "device_name": get_device_name(item['device_id']), "status": status, "event_name": evt, "details": details, "raw_log": item['log'], "json_data": item['json_data'], "source": source, "seq": item.get('seq', 0)}
+        row = {"device_id": item['device_id'], "device_name": get_device_name(item['device_id']), "status": status, "event_name": evt, "details": details, "raw_log": item['log'], "json_data": item['json_data'], "source": source, "seq": item.get('seq', 0)}
+        if item.get('repeat'):
+            row["repeat"] = item['repeat']
+        return row
     except Exception:
         return None
 
@@ -16728,10 +16810,13 @@ def cache_specific_event_log(event_name, params, json_string, log_entry, device_
     global specific_event_seq, specific_event_results
     if is_paused: return
     with lock:
-        if not _accept_exact_record("specific", device_id, log_entry, event_name):
+        repeat = _accept_exact_record("specific", device_id, log_entry, event_name)
+        if not repeat:
             return
         specific_event_seq += 1
         item = {'log': log_entry, 'device_id': device_id, 'json_data': json_string, 'seq': specific_event_seq}
+        if repeat > 1:
+            item['repeat'] = repeat
         event_log_cache.append(item)
         # Only the new event is validated and rendered; the rest of the table
         # is unchanged, so the UI receives just this row.
@@ -16762,7 +16847,10 @@ def _record_adrevenue_log(device_id, source, event_name, parsed_data, raw_log, r
     if raw_event_prefix:
         item["raw_event_prefix"] = raw_event_prefix
     with lock:
-        if _accept_exact_record("adrevenue", device_id, raw_log, source, event_name, raw_event_prefix or ""):
+        repeat = _accept_exact_record("adrevenue", device_id, raw_log, source, event_name, raw_event_prefix or "")
+        if repeat:
+            if repeat > 1:
+                item["repeat"] = repeat
             adrevenue_seq += 1
             item["seq"] = adrevenue_seq
             adrevenue_logs.append(item)
@@ -17556,7 +17644,11 @@ def _process_sdk_check_line(line, device_id):
             header_match = SDK_HEADER_PATTERN.search(line)
             if header_match:
                 current_network = header_match.group(1).strip()
-                _sdk_check_block_for_device(device_id, current_network)
+                # Version lines do not name their network: they belong to the
+                # header above. Each header takes one SDK and one Adapter line;
+                # more than that means the next header was lost from the log,
+                # and its versions must not land on this network.
+                _sdk_check_block_for_device(device_id, current_network)["open_fields"] = {"sdk", "adapter"}
                 sdk_check_current_network[device_id] = current_network
                 changed = True
             else:
@@ -17573,12 +17665,22 @@ def _process_sdk_check_line(line, device_id):
                         block["verification"] = status
                         changed = True
                     sdk_check_current_network[device_id] = current_network
+                    block["open_fields"] = set()  # the result line closes the block
 
                 target_network = current_network
                 if target_network:
                     block = _sdk_check_block_for_device(device_id, target_network)
                     block_expected_key = block.get("expected_key") or _match_sdk_expected_key(target_network) or _normalize_sdk_network_name(target_network)
                     if block_expected_key != "firebasecrashlytics":
+                        open_fields = block.setdefault("open_fields", set())
+                        if sdk_match and "sdk" not in open_fields:
+                            sdk_match = None
+                        if (adapter_match or adapter_missing_match) and "adapter" not in open_fields:
+                            adapter_match = adapter_missing_match = None
+                        if sdk_match:
+                            open_fields.discard("sdk")
+                        if adapter_match or adapter_missing_match:
+                            open_fields.discard("adapter")
                         if sdk_match:
                             sdk_version = sdk_match.group(1).strip()
                             if block.get("sdk_version") != sdk_version:
@@ -17699,6 +17801,7 @@ def ios_log_reader(device_id):
             # lines arrive as they are logged instead of in bursts.
             env=dict(os.environ, PYTHONUNBUFFERED="1"),
         )
+        _begin_package_log_stream(device_id)
         with lock:
             active_ios_log_processes[device_id] = proc
             active_ios_log_started_at[device_id] = time.time()
@@ -17935,7 +18038,8 @@ def _append_package_log_row(device_id, raw_log, time_str="", time_display="", le
         if not target_package_name:
             return
         session_id = active_package_log_session_id
-        if not _accept_exact_record("package", device_id, raw_text, session_id or ""):
+        if not _accept_exact_record("package", device_id, raw_text, session_id or "",
+                                    _package_line_occurrence(device_id, raw_text)):
             return
         device_name = get_device_name(device_id)
         # Assign `seq` inside the lock that also orders the cache, so seq
@@ -18317,6 +18421,7 @@ def package_pid_monitor():
                         )
                         active_logcat_processes[did] = proc
                         active_package_pids[did] = pid
+                        _begin_package_log_stream(did)
                         threading.Thread(target=package_log_consumer, args=(did, proc), daemon=True).start()
             except Exception:
                 with lock:
