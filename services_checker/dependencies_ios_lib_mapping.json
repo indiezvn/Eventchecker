@@ -2,6 +2,13 @@
   "Adjust/AdjustGoogleOd": {
     "native": "pod:Adjust/AdjustGoogleOdm"
   },
+  "Adsurge": {
+    "adapter": "pod:AdSurgeADNAdapterForLevelPlay",
+    "native": "pod:AdSurgeADN"
+  },
+  "Adsurge - MAX": {
+    "adapter": "pod:AdSurgeADNAdapterForMAX"
+  },
   "AppMetrica": {
     "native": "pod:AppMetricaAnalytics"
   },

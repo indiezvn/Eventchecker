@@ -15,5 +15,8 @@
   "Ascendx - MAX": "AscendXMAXAdapter",
   "Yeahmobi/ Maticoo - MAX": "zMaticooMAXAdapter",
   "Prado - MAX": "PradoApplovinAdapter",
-  "Voodoo Adapter": "IronSourceVoodooAdapter"
+  "Voodoo Adapter": "IronSourceVoodooAdapter",
+  "Adsurge - Native": "AdSurgeADN",
+  "Adsurge adapter": "AdSurgeADNAdapterForLevelPlay",
+  "Adsurge - MAX": "AdSurgeADNAdapterForMAX"
 }
