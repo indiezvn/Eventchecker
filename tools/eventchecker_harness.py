@@ -57,7 +57,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 11
+RELEASE_SOURCE_BUILD = 12
 
 
 def _update_code(series, build):
@@ -4092,6 +4092,9 @@ def test_sdk_check_preset_contract() -> None:
     _assert_equal(bright_compare.get("passed_count"), 2, "Bright/SKAds compare must mark version and one identifier as PASSED")
     _assert_equal(bright_compare.get("total_count"), 291, "Bright/SKAds compare row count changed")
     _assert_equal(bright_compare.get("extra_identifiers"), ["extra-network.skadnetwork"], "Bright/SKAds extra identifier warning changed")
+    _assert_equal(bright_compare["rows"][0], {"kind": "SKAdNetwork", "label": "extra-network.skadnetwork", "actual": "extra-network.skadnetwork",
+                                              "expected": "NOT IN PRESET", "status": "STRANGE"}, "an identifier outside the preset must be listed as STRANGE")
+    _assert_equal(sum(row["status"] == "STRANGE" for row in bright_compare["rows"]), 1, "each extra identifier is listed once")
     _assert(any(row.get("status") == "MISSING" for row in bright_compare.get("rows", [])), "Bright/SKAds compare must report missing identifiers")
     c180_ios_preset = presets["C-180-iOS"]
     _assert_equal(c180_ios_preset.get("platform"), "ios", "C-180 iOS preset platform changed")
@@ -4149,6 +4152,14 @@ def test_rendered_sdk_preset_javascript_contract() -> None:
         "SDK preset selector must remain above Start Checking",
     )
     _assert('id="reloadSdkCheckPresetsBtn"' in html, "rendered SDK preset reload button is missing")
+    _assert("expected: 'NOT IN PRESET', status: 'STRANGE'" in html and "rows: strangeRows.concat(rows)" in html,
+            "the Bright/SKAds table must list identifiers outside the preset as STRANGE")
+    _assert('id="brightSkadNotPassedOnly" type="checkbox"' in html
+            and "rows.filter(row => String(row.status || 'MISSING').toUpperCase() !== 'PASSED')" in html,
+            "Bright/SKAds must be able to show only the rows that did not pass")
+    _assert('id="brightSkadCompareScroll"' in html and "max-h-[32rem]" not in html
+            and "#brightSkadCompareScroll { flex: 1 1 0; min-height: 0; overflow: auto; }" in html,
+            "the Bright/SKAds comparison must fill the window instead of a fixed height")
     _assert('id="reloadBrightSkadPresetsBtn"' in html, "rendered Bright/SKAds preset reload button is missing")
     _assert("loadSdkCheckPresetsFromGit();" in html, "SDK presets must reload when the app UI starts")
     _assert("loadSdkCheckPresetsFromGit(true);" in html, "preset Reload button must force a fresh GitHub request")
@@ -5917,7 +5928,12 @@ def test_bright_skad_ipa_inspection_contract() -> None:
             preset_name="C-192-iOS",
             preset=c192_ios,
         )
-        _assert_equal(compare.get("rows", [{}])[0].get("status"), "FAILED", "BrightData mismatch must fail")
+        version_row = next(row for row in compare["rows"] if row["kind"] == "BrightData")
+        _assert_equal(version_row["status"], "FAILED", "BrightData mismatch must fail")
+        for actual, expected, status in (("Not Found", "NOT FOUND", "PASSED"), ("", "NOT FOUND", "PASSED"), ("1.2", "NOT FOUND", "FAILED"),
+                                         ("Not Found", "1.2", "MISSING"), ("1.2", "1.2", "PASSED")):
+            row = lc._compare_bright_skad_preset(actual, [], preset={"bright": {"version": expected}})["rows"][0]
+            _assert_equal(row["status"], status, f"BrightData {actual!r} against {expected!r}")
         _assert_equal(compare.get("extra_identifiers"), ["app-one.skadnetwork", "app-two.skadnetwork"], "IPA-only SKAdNetwork identifiers must be warned separately")
         with ipa_path.open("rb") as handle:
             response = lc.app.test_client().post(
