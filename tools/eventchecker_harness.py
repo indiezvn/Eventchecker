@@ -57,7 +57,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 11
+RELEASE_SOURCE_BUILD = 12
 
 
 def _update_code(series, build):
@@ -1393,8 +1393,7 @@ def test_ios_os_trace_reader() -> None:
     class FakeLockdown:
         all_values = {"DeviceName": "Galaxy iphone"}
 
-    async def fake_usbmux(serial=None, connection_type=None):
-        _assert_equal(connection_type, "USB", "a phone paired over Wi-Fi must never be used")
+    async def fake_usbmux(serial=None):
         _assert_equal(serial, "udid-9", "the bridge must open the given device")
         return FakeLockdown()
 
@@ -1444,18 +1443,11 @@ def test_ios_full_log_launch() -> None:
         "com.indiez.solitaire.word.card.puzzle": {"CFBundleExecutable": "WordSolitaire", "Entitlements": {"get-task-allow": True}},
     }
     calls = []
-    phone = {"version": '"18.5"\n', "mount": 0, "launch": 0, "mount_output": "mount output"}
 
     def fake_run(args, timeout):
         calls.append(list(args))
         if args[:2] == ["apps", "list"]:
             return types.SimpleNamespace(stdout=json.dumps(apps), stderr="", returncode=0)
-        if args[:2] == ["lockdown", "get"]:
-            return types.SimpleNamespace(stdout=phone["version"], stderr="", returncode=0)
-        if args[:2] == ["mounter", "auto-mount"]:
-            return types.SimpleNamespace(stdout="", stderr=phone["mount_output"], returncode=phone["mount"])
-        if phone["launch"]:
-            return types.SimpleNamespace(stdout="", stderr="launch output", returncode=phone["launch"])
         return types.SimpleNamespace(stdout="Process launched with pid 3453\n", stderr="", returncode=0)
 
     original = (lc._pymobiledevice3_run, list(lc.connected_devices_info), lc.target_package_name)
@@ -1474,63 +1466,6 @@ def test_ios_full_log_launch() -> None:
         _assert_equal(calls[-1], ["developer", "dvt", "launch", "--udid", "00008120-001C0D3C0C61A01E", "--userspace",
                                   "--env", "OS_ACTIVITY_DT_MODE=YES", "com.indiez.idletycoon.horse.racing -FIRDebugEnabled"],
                       "the game must be launched with OS_ACTIVITY_DT_MODE and Firebase DebugView on")
-        _assert(not any(c[0] == "mounter" for c in calls), "iOS 17+ launches must stay as they were")
-
-        # Below iOS 17: no --userspace tunnel; mount the Developer Disk Image, then launch over USB.
-        udid = "00008120-001C0D3C0C61A01E"
-        launch_old = ["developer", "dvt", "launch", "--udid", udid, "--env", "OS_ACTIVITY_DT_MODE=YES",
-                      "com.indiez.idletycoon.horse.racing -FIRDebugEnabled"]
-        for version in ('"15.5"\n', '"16.7.12"\n'):
-            calls.clear()
-            phone["version"] = version
-            old = client.post("/api/ios/launch-full-logs", json={"search": "HorseRacing"}).get_json()
-            _assert(old["ok"], f"iOS {version.strip()} launch failed: {old}")
-            _assert_equal(calls[-2:], [["mounter", "auto-mount", "--udid", udid], launch_old],
-                          "below iOS 17 the image is mounted, then the game opens without the tunnel")
-        phone["launch"] = 1
-        _assert_equal(client.post("/api/ios/launch-full-logs", json={"search": "HorseRacing"}).get_json()["error"],
-                      "launch_failed_old_ios", "an old iOS must not be told to turn on Developer Mode")
-        phone.update({"launch": 0, "mount": 1})
-        calls.clear()
-        unmounted = client.post("/api/ios/launch-full-logs", json={"search": "HorseRacing"}).get_json()
-        _assert_equal((unmounted["error"], unmounted["detail"]), ("ddi_failed", "mount output"), "a failed mount is reported")
-        _assert(not any(c[:2] == ["developer", "dvt"] for c in calls), "nothing is launched without the image")
-        # iOS 16 refuses the image while Developer Mode is off; iOS 15 has no such switch.
-        phone["mount_output"] = "ERROR Developer Mode is disabled"
-        for version, error in (('"16.7.12"\n', "developer_mode_off"), ('"15.5"\n', "ddi_failed")):
-            phone["version"] = version
-            _assert_equal(client.post("/api/ios/launch-full-logs", json={"search": "HorseRacing"}).get_json()["error"], error,
-                          f"wrong reason for iOS {version.strip()}")
-        phone.update({"mount": 0, "version": '"17.2.1"\n'})
-        platform = lc.sys.platform
-        try:
-            # iOS 17.0-17.3: only macOS can open the tunnel without root.
-            lc.sys.platform = "darwin"
-            _assert(client.post("/api/ios/launch-full-logs", json={"search": "HorseRacing"}).get_json()["ok"], "iOS 17.2 on a Mac")
-            _assert("--native" in calls[-1] and "--userspace" not in calls[-1], "iOS 17.0-17.3 must use the macOS tunnel")
-            lc.sys.platform = "win32"
-            calls.clear()
-            _assert_equal(client.post("/api/ios/launch-full-logs", json={"search": "HorseRacing"}).get_json()["error"],
-                          "ios_17_early_needs_mac", "iOS 17.0-17.3 cannot be reached from Windows")
-            _assert(not any(c[:2] == ["developer", "dvt"] for c in calls), "nothing is tried when it cannot work")
-        finally:
-            lc.sys.platform = platform
-        for version, expected in (('"17.4"\n', (17, 4)), ('"26"\n', (26, 0)), ('"15.8.3"\n', (15, 8)), ("error\n", None)):
-            phone["version"] = version
-            _assert_equal(lc._ios_version(udid), expected, f"version {version.strip()}")
-        phone["version"] = '"17.4"\n'
-        _assert_equal(lc._ios_developer_access(udid), (["--userspace"], "", ""), "17.4 is the first version with the userspace tunnel")
-        phone["version"] = '"15.5"\n'
-        calls.clear()
-        lc._ios_stop_app(udid, "HorseRacing")
-        dvt = [c for c in calls if c[:2] == ["developer", "dvt"]]
-        _assert_equal(dvt, [["developer", "dvt", "proclist", "--udid", udid]], "Clear data must use plain USB below iOS 17")
-        phone["mount"] = 1
-        _assert_equal(lc._ios_stop_app(udid, "HorseRacing"), "unavailable", "Clear data without the image must ask the user to close the game")
-        phone.update({"mount": 0, "version": ""})
-        client.post("/api/ios/launch-full-logs", json={"search": "HorseRacing"})
-        _assert("--userspace" in calls[-1], "an unreadable version keeps the iOS 17+ way")
-        phone["version"] = '"18.5"\n'
         calls.clear()
         refused = client.post("/api/ios/launch-full-logs", json={"search": "PixelArt"})
         _assert_equal((refused.status_code, refused.get_json()["error"]), (400, "not_development_build"), "TestFlight builds must be refused")
@@ -1544,8 +1479,6 @@ def test_ios_full_log_launch() -> None:
         _assert_equal(client.post("/api/ios/launch-full-logs", json={"search": "HorseRacing"}).get_json()["error"],
                       "no_ios_device", "no USB iPhone must be reported")
         html = client.get("/").get_data(as_text=True)
-        for code in ("launch_failed_old_ios:", "ddi_failed:", "developer_mode_off:", "ios_17_early_needs_mac:"):
-            _assert(code in html, f"the page has no message for {code}")
         _assert('id="iosFullLogLaunchBtn"' in html and "fetch('/api/ios/launch-full-logs'" in html,
                 "Package Log must have the iOS full-log button")
         _assert("classList.toggle('hidden', activePlatform !== 'ios')" in html, "the full-log button is for iOS only")
@@ -3393,68 +3326,6 @@ def test_performance_help_tooltips() -> None:
     _assert('title="5th percentile' not in tab and 'title="Use the app' not in tab, "native titles would fight the ? help")
 
 
-def _assert_performance_ios_versions() -> None:
-    """The helper picks the connection by iOS version, and finds the app on screen without foregroundRunning."""
-    import ast
-    import asyncio
-    import contextlib
-    tree = ast.parse(lc.PERF_IOS_HELPER_SOURCE)
-    wanted = {"ios_version", "developer_services", "app_path", "resolve_bundle", "AppStates", "mount_developer_image"}
-    tree.body = [node for node in tree.body if getattr(node, "name", "") in wanted]
-    _assert_equal({node.name for node in tree.body}, wanted, "helper parts are missing")
-    platform = types.SimpleNamespace(platform="win32")
-
-    class FakeTunnel:
-        def __init__(self, serial):
-            self.serial = serial
-
-        async def __aenter__(self):
-            return ("userspace", self.serial)
-
-        async def __aexit__(self, *_exc):
-            return None
-
-    scope = {"asyncio": asyncio, "contextlib": contextlib, "sys": platform, "UserspaceRsdTunnel": FakeTunnel, "emit": lambda **_e: None}
-    exec(compile(tree, "perf_ios_helper_parts", "exec"), scope)
-
-    async def provider(version):
-        lockdown = types.SimpleNamespace(product_version=version)
-        async with scope["developer_services"](lockdown, "udid") as services:
-            return "usb" if services is lockdown else services
-
-    for version, expected in (("15.5", "usb"), ("16.7.12", "usb"), ("17.4", ("userspace", "udid")), ("26", ("userspace", "udid"))):
-        _assert_equal(asyncio.run(provider(version)), expected, f"iOS {version} connection")
-    try:
-        asyncio.run(provider("17.3.1"))
-        raise AssertionError("iOS 17.0-17.3 must be refused on Windows")
-    except RuntimeError as exc:
-        _assert("ios_17_early_needs_mac" in str(exc), f"wrong reason: {exc}")
-
-    states = scope["AppStates"]()
-
-    def note(path, state):
-        states.update(("applicationStateNotification:", [{"execName": path, "state_description": state}]))
-
-    game, settings = "/private/var/containers/Bundle/Application/A/PixelArt.app", "/Applications/Preferences.app"
-    on_screen = scope["app_path"](game)
-    _assert_equal(on_screen, "/var/containers/Bundle/Application/A/PixelArt.app", "both spellings of a path must match")
-    note(settings, "Suspended")
-    note(game, "Running")
-    note("/Applications/StoreKitUIService.app", "Running")
-    _assert_equal(states.on_screen(), on_screen, "a store sheet inside the game is not another app")
-    note(settings, "Running")
-    _assert_equal(states.on_screen(), settings, "the last opened app is on screen")
-    note(settings, "Suspended")
-    _assert_equal(states.on_screen(), on_screen, "back to the game that never stopped running")
-    note(game, "Suspended")
-    _assert_equal(states.on_screen(), "", "the home screen shows no app")
-    states.update(("other:", []))
-    states.update({"unexpected": True})
-    html = lc.app.test_client().get("/").get_data(as_text=True)
-    for needle in ("/ios_17_early_needs_mac/.test(text)", "/ddi_failed/.test(text)", "/native_tunnel/.test(text)"):
-        _assert(needle in html, f"Performance has no message for {needle}")
-
-
 def test_performance_ios_monitor() -> None:
     """iOS Performance: pymobiledevice3 helper events become samples/captures; devices carry their platform."""
     launcher = lc._perf_python_from_launcher
@@ -3467,11 +3338,6 @@ def test_performance_ios_monitor() -> None:
     for needle in ("UserspaceRsdTunnel", "foregroundRunning", "process_identifier_for_bundle_identifier", "graphics.fps()", '"shot"',
                    '"CFBundleExecutable"', '"prebuffer"', "at - FPS_WINDOW_SECONDS", 'emit(event="foreground", on=await on_screen())'):
         _assert(needle in lc.PERF_IOS_HELPER_SOURCE, f"iOS helper is missing {needle}")
-    _assert_performance_ios_versions()
-    for name in ("PERF_IOS_HELPER_SOURCE", "IOS_CLEAR_DATA_HELPER_SOURCE"):
-        source = getattr(lc, name)
-        _assert(source.count("create_using_usbmux(") == source.count('create_using_usbmux(serial=udid, connection_type="USB")') > 0,
-                f"{name} must use the USB cable only")
 
     class FakeHelper:
         def __init__(self):

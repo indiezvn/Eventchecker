@@ -5,8 +5,8 @@
 # that number is MAJOR*100000 + MINOR*1000 + BUILD and must never go down.
 # The marker must stay the only vX.Y.Z(N) text in this file.
 APP_VERSION = "2.6.0"
-APP_BUILD = 11
-APP_UPDATE_MARKER = "v2.6.0(206011)"
+APP_BUILD = 12
+APP_UPDATE_MARKER = "v2.6.0(206012)"
 
 import csv
 import io
@@ -2787,7 +2787,7 @@ from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.services.os_trace import OsTraceService
 LEVELS = {0: "Notice", 1: "Info", 2: "Debug", 3: "Notice", 0x10: "Error", 0x11: "Fault"}
 async def main(udid):
-    lockdown = await create_using_usbmux(serial=udid, connection_type="USB")
+    lockdown = await create_using_usbmux(serial=udid)
     try:
         host = str((lockdown.all_values or {}).get("DeviceName") or "iPhone")
     except Exception:
@@ -4993,7 +4993,7 @@ HTML_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:,"> <!-- Fix lỗi Favicon 404 -->
-    <title>Event Inspector v2.6.0 (11)</title>
+    <title>Event Inspector v2.6.0 (12)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
     <style>
@@ -5198,7 +5198,7 @@ HTML_TEMPLATE = """
                     <div>
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-xl font-bold text-gray-700">Event Inspector</h1>
-                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (11)</span>
+                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (12)</span>
                         </div>
                         <p class="text-sm text-gray-500">Integrates Load Ads & Event Validation.</p>
                     </div>
@@ -10362,11 +10362,7 @@ HTML_TEMPLATE = """
             app_not_found: 'Không tìm thấy game này trên iPhone.',
             app_ambiguous: 'Có nhiều app khớp tên này, gõ Bundle Search cụ thể hơn.',
             not_development_build: 'Game này không phải bản Development (TestFlight/App Store luôn bị che <private>).',
-            launch_failed: 'Không mở được game. iOS 16 trở lên cần bật Developer Mode trên iPhone (Cài đặt › Quyền riêng tư & Bảo mật).',
-            launch_failed_old_ios: 'Không mở được game. Mở khoá màn hình iPhone rồi thử lại.',
-            developer_mode_off: 'iPhone chưa bật Developer Mode: vào Cài đặt › Quyền riêng tư & Bảo mật › Developer Mode, bật lên rồi thử lại.',
-            ios_17_early_needs_mac: 'iPhone chạy iOS 17.0 đến 17.3 chỉ dùng được với máy Mac. Trên Windows hãy cập nhật iPhone lên iOS 17.4 trở lên.',
-            ddi_failed: 'Chưa mount được Developer Disk Image (iOS dưới 17 cần gói này để mở game). Mở khoá màn hình iPhone, kiểm tra mạng của máy tính rồi thử lại.',
+            launch_failed: 'Không mở được game (cần bật Developer Mode trên iPhone).',
             timeout: 'Mở game quá lâu, thử lại.',
         };
         function launchIosFullLogs(btn) {
@@ -10554,8 +10550,8 @@ HTML_TEMPLATE = """
             }).then(r => r.json());
             send(false)
                 .then(data => {
-                    // The developer tools cannot reach this iPhone: the game cannot be closed from here.
-                    if (data.error === 'stop_unavailable' && confirm(`Không tự tắt được ${data.name || pkg} trên iPhone này .\nVuốt tắt game trên máy, rồi bấm OK để xóa dữ liệu.`)) {
+                    // iOS below 17.4 (no Developer Disk Image): the game cannot be closed from here.
+                    if (data.error === 'stop_unavailable' && confirm(`Không tự tắt được ${data.name || pkg} trên iPhone này (iOS dưới 17.4).\nVuốt tắt game trên máy, rồi bấm OK để xóa dữ liệu.`)) {
                         return send(true);
                     }
                     return data;
@@ -10816,12 +10812,8 @@ HTML_TEMPLATE = """
         function perfErrorText(error) {
             if (PERF_ERROR_TEXT[error]) return PERF_ERROR_TEXT[error];
             const text = String(error || '');
-            if (/ios_17_early_needs_mac/.test(text)) return 'iOS 17.0 to 17.3 can only be measured from a Mac. On Windows, update the iPhone to iOS 17.4 or later.';
-            if (/native_tunnel/.test(text)) return 'This iPhone (iOS 17.0 to 17.3) needs a newer pymobiledevice3: run "pip3 install -U pymobiledevice3", then Start again.';
             if (/DeveloperMode/i.test(text)) return 'Turn on Developer Mode on the iPhone (Settings › Privacy & Security › Developer Mode), then Start again.';
             if (/PasswordProtected|NotPaired|PairingDialog|Trust/i.test(text)) return 'Unlock the iPhone and tap Trust, then Start again.';
-            if (/DeviceNotFound|NoDeviceConnected/.test(text)) return PERF_ERROR_TEXT.ios_disconnected;
-            if (/ddi_failed/.test(text)) return "Could not mount Apple's Developer Disk Image (needed below iOS 17). Unlock the iPhone, check this computer's internet connection, then Start again.";
             if (/ios_tool_missing/.test(text)) return PERF_ERROR_TEXT.ios_tool_missing;
             return text;
         }
@@ -11344,7 +11336,7 @@ HTML_TEMPLATE = """
             } else {
                 steps.push('Chạy lệnh cài của nền tảng bên dưới (macOS: Terminal, Windows: Command Prompt; khoảng 1 phút), rồi bấm Check again.');
             }
-            steps.push('iPhone cần cắm cáp USB. iOS 16 trở lên cần bật Developer Mode (Cài đặt › Quyền riêng tư & Bảo mật).' + (win ? ' Windows cần có iTunes hoặc Apple Devices.' : ''));
+            steps.push('iPhone cần cắm cáp USB và bật Developer Mode (Cài đặt › Quyền riêng tư & Bảo mật).' + (win ? ' Windows cần có iTunes hoặc Apple Devices.' : ''));
             document.getElementById('perfIosToolSteps').innerHTML = steps.map(s => `<div>${escapeHTML(s)}</div>`).join('');
             // One install command per platform; this machine's uses the Python we will look in.
             const commands = [
@@ -11411,7 +11403,7 @@ HTML_TEMPLATE = """
         // Plain-language help: click the ? (or hover the item for 3 s); click outside or Esc closes it
         const PERF_HELP_HOVER_MS = 3000;
         const PERF_HELP = {
-            device: ['Device', 'Điện thoại cắm cáp USB để đo. Danh sách theo nền tảng đang chọn ở trên (Android hoặc iOS). iPhone cần cài pymobiledevice3 trên máy tính; iOS 16 trở lên cần bật thêm Developer Mode.'],
+            device: ['Device', 'Điện thoại cắm cáp USB để đo. Danh sách theo nền tảng đang chọn ở trên (Android hoặc iOS). iPhone cần bật Developer Mode và cài pymobiledevice3 trên máy tính.'],
             package: ['Package / Bundle', 'Game cần đo. Android: package, ví dụ com.indiez.nonogram. iOS: tên bundle giống tab Package Logcat, ví dụ PixelArt. Bấm "Use open app" hoặc chọn ở Quick select để tự điền.'],
             preset: ['Quick select', 'Chọn nhanh project từ danh sách của tab Package Logcat; tự đổi theo nền tảng đang chọn (Android/iOS).'],
             foreground: ['Use open app', 'Tự điền Package bằng app đang mở trên điện thoại. Mở game trên máy trước rồi bấm nút này.'],
@@ -12319,21 +12311,19 @@ def _perf_worker(session, device_id, package):
         time.sleep(max(0.05, PERF_SAMPLE_INTERVAL_SECONDS - (time.monotonic() - tick_started)))
 
 
-# FPS, per-app memory and screenshots come from the iOS developer services:
-# over plain USB below iOS 17, behind a device tunnel from iOS 17 on.
-# pymobiledevice3 opens that tunnel in-process without root (--userspace, iOS
-# 17.4+; iOS 17.0-17.3 only through macOS itself), so this helper runs in the
-# Python that has pymobiledevice3 installed and streams one JSON event per line.
+# iOS 17+ exposes FPS, per-app memory and screenshots only through the
+# developer services behind a device tunnel. pymobiledevice3 opens that tunnel
+# in-process without root (--userspace), so this helper runs in the Python that
+# has pymobiledevice3 installed and streams one JSON event per line.
 PERF_IOS_HELPER_SOURCE = r'''import sys
 sys.path[:] = [p for p in sys.path if p not in ("", ".")]
-import asyncio, collections, contextlib, json, os, time
+import asyncio, collections, json, os, time
 
 from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.remote.userspace_tunnel import UserspaceRsdTunnel
 from pymobiledevice3.services.dvt.instruments.device_info import DeviceInfo
 from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.dvt.instruments.graphics import Graphics
-from pymobiledevice3.services.dvt.instruments.notifications import Notifications
 from pymobiledevice3.services.dvt.instruments.process_control import ProcessControl
 from pymobiledevice3.services.dvt.instruments.screenshot import Screenshot
 from pymobiledevice3.services.dvt.instruments.sysmontap import Sysmontap
@@ -12348,8 +12338,6 @@ PREBUFFER_GAP_SECONDS = 0.2
 FPS_WINDOW_SECONDS = 1.0
 # iOS reports FPS for the whole display, so FPS only counts while the target app is on screen.
 FOREGROUND_POLL_SECONDS = 2.0
-# Old iOS reports every app's state right after subscribing.
-APP_STATES_SETTLE_SECONDS = 1.0
 
 
 def emit(**event):
@@ -12357,131 +12345,40 @@ def emit(**event):
     sys.stdout.flush()
 
 
-def ios_version(lockdown):
-    parts = [int(part) for part in str(lockdown.product_version).split(".")[:2]]
-    return (parts + [0])[0], (parts + [0])[1]
-
-
 async def mount_developer_image(lockdown):
     try:
         from pymobiledevice3.services.mobile_image_mounter import auto_mount
         await auto_mount(lockdown)
     except Exception as exc:
-        if "AlreadyMounted" in type(exc).__name__:
-            return
-        if ios_version(lockdown) < (17, 0):
-            # Nothing below works without the image on these versions.
-            raise RuntimeError(f"ddi_failed: {type(exc).__name__}: {exc}") from exc
-        emit(event="warning", error=f"ddi: {type(exc).__name__}: {exc}")
+        if "AlreadyMounted" not in type(exc).__name__:
+            emit(event="warning", error=f"ddi: {type(exc).__name__}: {exc}")
 
 
-@contextlib.asynccontextmanager
-async def developer_services(lockdown, udid):
-    """The provider of the developer services for this iOS version."""
-    version = ios_version(lockdown)
-    if version < (17, 0):
-        yield lockdown
-    elif version < (17, 4):
-        if sys.platform != "darwin":
-            raise RuntimeError("ios_17_early_needs_mac")
-        from pymobiledevice3.remote.native_tunnel import NativeRemotedTunnel
-        async with NativeRemotedTunnel(serial=udid) as rsd:
-            yield rsd
-    else:
-        async with UserspaceRsdTunnel(serial=udid) as rsd:
-            yield rsd
-
-
-def app_path(path):
-    path = str(path or "").rstrip("/")
-    return path[len("/private"):] if path.startswith("/private/") else path
-
-
-async def installed_apps(lockdown):
+async def resolve_bundle(lockdown, target):
+    """Bundle id for a bundle id, or for the app's bundle name (CFBundleExecutable, as Package Log uses on iOS)."""
     async with InstallationProxyService(lockdown=lockdown) as proxy:
-        return await proxy.browse({"ApplicationType": "Any"}, ["CFBundleIdentifier", "CFBundleExecutable", "CFBundleName", "CFBundleDisplayName", "Path"])
-
-
-def resolve_bundle(apps, target):
-    """The app for a bundle id, or for the app's bundle name (CFBundleExecutable, as Package Log uses on iOS)."""
+        apps = await proxy.browse({"ApplicationType": "Any"}, ["CFBundleIdentifier", "CFBundleExecutable", "CFBundleName", "CFBundleDisplayName"])
     wanted = target.strip().lower()
     for keys in (("CFBundleIdentifier",), ("CFBundleExecutable",), ("CFBundleName", "CFBundleDisplayName")):
         for app in apps:
             if any(str(app.get(key) or "").lower() == wanted for key in keys):
-                return app
-    return {}
-
-
-class AppStates:
-    """The app on screen, from app-state notifications (old iOS has no foregroundRunning in its process list).
-
-    An app is "Running" once opened and "Suspended" a few seconds after it leaves
-    the screen, so the one on screen is the last opened app that still runs.
-    """
-
-    def __init__(self):
-        self.running = []
-
-    def update(self, event):
-        args = event[1] if isinstance(event, tuple) and len(event) == 2 else []
-        note = args[0] if args and isinstance(args[0], dict) else {}
-        path, state = app_path(note.get("execName")), note.get("state_description")
-        # Sheets shown inside another app (App Store, Safari, Game Center) are not a switch of app.
-        if not path or not state or path.endswith("Service.app"):
-            return
-        if path in self.running:
-            self.running.remove(path)
-        if state == "Running":
-            self.running.append(path)
-
-    def on_screen(self):
-        return self.running[-1] if self.running else ""
-
-    async def follow(self, notifications):
-        async for event in notifications:
-            self.update(event)
-
-
-@contextlib.asynccontextmanager
-async def foreground_reader(dvt, info):
-    """Yields an async function giving the apps on screen as {"bundle", "path", "name"} rows."""
-    if any("foregroundRunning" in p for p in await info.proclist()):
-        async def read():
-            return [{"bundle": p.get("bundleIdentifier") or "", "path": app_path(p.get("realAppName")), "name": p.get("name") or ""}
-                    for p in await info.proclist() if p.get("isApplication") and p.get("foregroundRunning")]
-        yield read
-        return
-    states = AppStates()
-    async with Notifications(dvt) as notifications:
-        follower = asyncio.create_task(states.follow(notifications))
-        await asyncio.sleep(APP_STATES_SETTLE_SECONDS)
-
-        async def read():
-            if follower.done():
-                raise ConnectionError("app state notifications ended")
-            path = states.on_screen()
-            return [{"bundle": "", "path": path, "name": ""}] if path else []
-        try:
-            yield read
-        finally:
-            follower.cancel()
+                return app.get("CFBundleIdentifier", ""), app.get("CFBundleExecutable", "")
+    return "", ""
 
 
 async def stream(udid, target):
-    lockdown = await create_using_usbmux(serial=udid, connection_type="USB")
-    app = resolve_bundle(await installed_apps(lockdown), target)
-    bundle, path = app.get("CFBundleIdentifier", ""), app_path(app.get("Path"))
+    lockdown = await create_using_usbmux(serial=udid)
+    await mount_developer_image(lockdown)
+    bundle, executable = await resolve_bundle(lockdown, target)
     if not bundle:
         emit(event="error", error="app_not_installed")
         return
-    await mount_developer_image(lockdown)
-    emit(event="app", bundle=bundle, executable=app.get("CFBundleExecutable", ""))
-    async with developer_services(lockdown, udid) as services, DvtProvider(services) as dvt, DeviceInfo(dvt) as info, \
-            foreground_reader(dvt, info) as apps_on_screen:
+    emit(event="app", bundle=bundle, executable=executable)
+    async with UserspaceRsdTunnel(serial=udid) as rsd, DvtProvider(rsd) as dvt, DeviceInfo(dvt) as info:
         system_attributes = list(await info.sysmon_system_attributes())[:1]
 
         async def on_screen():
-            return any(row["bundle"] == bundle or (path and row["path"] == path) for row in await apps_on_screen())
+            return any(p.get("bundleIdentifier") == bundle and p.get("foregroundRunning") for p in await info.proclist())
 
         emit(event="foreground", on=await on_screen())
         async with Graphics(dvt) as graphics, ProcessControl(dvt) as control, \
@@ -12568,18 +12465,14 @@ async def stream(udid, target):
 
 
 async def foreground(udid):
-    lockdown = await create_using_usbmux(serial=udid, connection_type="USB")
+    lockdown = await create_using_usbmux(serial=udid)
     await mount_developer_image(lockdown)
-    async with developer_services(lockdown, udid) as services, DvtProvider(services) as dvt, DeviceInfo(dvt) as info, \
-            foreground_reader(dvt, info) as apps_on_screen:
-        rows = await apps_on_screen()
-    rows.sort(key=lambda row: 0 if "/containers/Bundle/Application/" in row["path"] else 1)
-    row = rows[0] if rows else {"bundle": "", "path": "", "name": ""}
-    if row["path"] and not row["bundle"]:
-        app = next((a for a in await installed_apps(lockdown) if app_path(a.get("Path")) == row["path"]), {})
-        row = {"bundle": app.get("CFBundleIdentifier", ""), "name": app.get("CFBundleExecutable", "")}
+    async with UserspaceRsdTunnel(serial=udid) as rsd, DvtProvider(rsd) as dvt, DeviceInfo(dvt) as info:
+        apps = [p for p in await info.proclist() if p.get("isApplication") and p.get("foregroundRunning")]
+    apps.sort(key=lambda p: 0 if "/containers/Bundle/Application/" in str(p.get("realAppName")) else 1)
+    app = apps[0] if apps else {}
     # Package Log on iOS filters by the bundle name (the executable), so report that first.
-    emit(event="foreground", bundle=row["bundle"], name=row["name"])
+    emit(event="foreground", bundle=app.get("bundleIdentifier", ""), name=app.get("name", ""))
 
 
 def main():
@@ -12788,38 +12681,6 @@ def _ios_find_app(apps, search):
     return matches[0] if len(matches) == 1 else (None, [m[0] for m in matches])
 
 
-def _ios_version(device_id):
-    """(major, minor) iOS version of the device, None when it cannot be read."""
-    try:
-        read = _pymobiledevice3_run(["lockdown", "get", "--udid", device_id, "", "ProductVersion"], 30)
-    except subprocess.TimeoutExpired:
-        return None
-    found = re.search(r'"(\d+)(?:\.(\d+))?[\d.]*"', read.stdout or "")
-    return (int(found.group(1)), int(found.group(2) or 0)) if found else None
-
-
-def _ios_developer_access(device_id):
-    """How to reach the developer tools of this iPhone: (CLI tunnel options, error, detail).
-
-    17.4+      the no-root --userspace tunnel (also used when the version is unknown)
-    17.0-17.3  only macOS itself can open the tunnel without root
-    below 17   plain USB once the Developer Disk Image is mounted (auto-mount
-               succeeds when it already is, and downloads a missing image)
-    """
-    version = _ios_version(device_id)
-    if version is None or version >= (17, 4):
-        return ["--userspace"], "", ""
-    if version >= (17, 0):
-        return (["--native"], "", "") if sys.platform == "darwin" else ([], "ios_17_early_needs_mac", "")
-    mounted = _pymobiledevice3_run(["mounter", "auto-mount", "--udid", device_id], IOS_FULL_LOG_TIMEOUT_SECONDS)
-    if mounted.returncode == 0:
-        return [], "", ""
-    output = (mounted.stdout or "") + (mounted.stderr or "")
-    # iOS 16 refuses the image while Developer Mode is off; older versions have no such switch.
-    off = version >= (16, 0) and re.search(r"developer\s*mode", output, re.IGNORECASE)
-    return [], "developer_mode_off" if off else "ddi_failed", output[-400:]
-
-
 def _ios_launch_with_full_logs(device_id, search):
     listed = _pymobiledevice3_run(["apps", "list", "--udid", device_id, "-t", "User"], 60)
     try:
@@ -12833,17 +12694,13 @@ def _ios_launch_with_full_logs(device_id, search):
     if entitlements.get("get-task-allow") is not True:
         return {"ok": False, "error": "not_development_build", "bundle_id": bundle_id,
                 "signer": info.get("SignerIdentity") or ""}
-    tunnel, error, detail = _ios_developer_access(device_id)
-    if error:
-        return {"ok": False, "error": error, "bundle_id": bundle_id, "detail": detail}
-    launched = _pymobiledevice3_run(["developer", "dvt", "launch", "--udid", device_id, *tunnel,
+    launched = _pymobiledevice3_run(["developer", "dvt", "launch", "--udid", device_id, "--userspace",
                                      "--env", IOS_FULL_LOG_ENV, " ".join((bundle_id,) + IOS_FULL_LOG_APP_ARGS)],
                                     IOS_FULL_LOG_TIMEOUT_SECONDS)
     output = (launched.stdout or "") + (launched.stderr or "")
     pid = re.search(r"pid\s+(\d+)", output)
     if launched.returncode != 0 or not pid:
-        return {"ok": False, "error": "launch_failed" if tunnel else "launch_failed_old_ios",
-                "bundle_id": bundle_id, "detail": output[-400:]}
+        return {"ok": False, "error": "launch_failed", "bundle_id": bundle_id, "detail": output[-400:]}
     return {"ok": True, "bundle_id": bundle_id, "pid": int(pid.group(1)),
             "name": info.get("CFBundleDisplayName") or info.get("CFBundleName") or bundle_id}
 
@@ -12884,7 +12741,7 @@ from pymobiledevice3.services.house_arrest import HouseArrestService
 TOP = ("Documents", "Library", "tmp")
 
 async def main(udid, bundle):
-    lockdown = await create_using_usbmux(serial=udid, connection_type="USB")
+    lockdown = await create_using_usbmux(serial=udid)
     removed, left = 0, []
     async with await HouseArrestService.create(lockdown, bundle) as ha:
         for top in TOP:
@@ -12909,16 +12766,10 @@ ANDROID_PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")
 def _ios_stop_app(device_id, executable):
     """Stop the game before its data is cleared: "stopped", "not_running" or "unavailable".
 
-    "unavailable" when the developer tools cannot be reached (no Developer Disk
-    Image on old iOS, Developer Mode off, iOS 17.0-17.3 from Windows).
+    The developer tools reach iOS 17.4+ through the no-root userspace tunnel;
+    older iOS needs a mounted Developer Disk Image, so it is often unavailable.
     """
-    try:
-        options, error, _detail = _ios_developer_access(device_id)
-    except subprocess.TimeoutExpired:
-        return "unavailable"
-    if error:
-        return "unavailable"
-    for tunnel in ([options, []] if options == ["--userspace"] else [options]):
+    for tunnel in (["--userspace"], []):
         listed = _pymobiledevice3_run(["developer", "dvt", "proclist", "--udid", device_id, *tunnel], 60)
         try:
             processes = json.loads(listed.stdout or "")
