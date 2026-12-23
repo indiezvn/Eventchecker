@@ -5,8 +5,8 @@
 # that number is MAJOR*100000 + MINOR*1000 + BUILD and must never go down.
 # The marker must stay the only vX.Y.Z(N) text in this file.
 APP_VERSION = "2.6.0"
-APP_BUILD = 12
-APP_UPDATE_MARKER = "v2.6.0(206012)"
+APP_BUILD = 13
+APP_UPDATE_MARKER = "v2.6.0(206013)"
 
 import csv
 import io
@@ -158,11 +158,7 @@ def _compare_bright_skad_preset(actual_version, actual_identifiers, preset_name=
 
     rows = []
     if expected_version:
-        # A preset "NOT FOUND" means the build must not contain BrightData.
-        if actual_version.casefold() == "not found":
-            actual_version = ""
-        expected_none = expected_version.casefold() == "not found"
-        version_status = "PASSED" if actual_version == ("" if expected_none else expected_version) else ("MISSING" if not actual_version else "FAILED")
+        version_status = "PASSED" if actual_version == expected_version else ("MISSING" if not actual_version else "FAILED")
         rows.append({
             "kind": "BrightData",
             "label": "BrightData",
@@ -183,10 +179,6 @@ def _compare_bright_skad_preset(actual_version, actual_identifiers, preset_name=
 
     extras = [identifier for identifier in actual_values if identifier.casefold() not in expected_seen]
     passed_count = sum(1 for row in rows if row.get("status") == "PASSED")
-    total_count = len(rows)
-    # In the IPA but not in the preset: listed first, outside the PASSED count.
-    rows = [{"kind": "SKAdNetwork", "label": identifier, "actual": identifier,
-             "expected": "NOT IN PRESET", "status": "STRANGE"} for identifier in extras] + rows
     return {
         "preset_name": str(preset_name or ""),
         "rows": rows,
@@ -194,7 +186,7 @@ def _compare_bright_skad_preset(actual_version, actual_identifiers, preset_name=
         "expected_identifier_count": len(expected_identifiers),
         "actual_identifier_count": len(actual_values),
         "passed_count": passed_count,
-        "total_count": total_count,
+        "total_count": len(rows),
     }
 
 
@@ -5001,7 +4993,7 @@ HTML_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:,"> <!-- Fix lỗi Favicon 404 -->
-    <title>Event Inspector v2.6.0 (12)</title>
+    <title>Event Inspector v2.6.0 (13)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
     <style>
@@ -5060,16 +5052,6 @@ HTML_TEMPLATE = """
             -webkit-user-select: text !important;
             cursor: text;
         }
-        /* Bright/SKAds: the comparison takes the rest of the window and scrolls inside;
-           in a very short window it keeps 20rem and the tab itself scrolls. */
-        #tabContentBrightSDK { height: 100%; }
-        #brightSkadCard, #brightSkadLayout, #brightSkadCompare { display: flex; flex-direction: column; }
-        #brightSkadCard { min-height: 100%; }
-        #brightSkadLayout { flex: 1 1 auto; min-height: 0; }
-        #brightSkadLayout > * { flex-shrink: 0; }
-        #brightSkadCompare { flex: 1 0 20rem; height: 0; min-height: 20rem; }
-        #brightSkadCompare > * { flex-shrink: 0; }
-        #brightSkadCompareScroll { flex: 1 1 0; min-height: 0; overflow: auto; }
         #logDetailContent, #logDetailContent * { user-select: text; -webkit-user-select: text; }
         @keyframes pulse { 50% { opacity: .6; } }
         .animate-pulse-green { animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
@@ -5216,7 +5198,7 @@ HTML_TEMPLATE = """
                     <div>
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-xl font-bold text-gray-700">Event Inspector</h1>
-                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (12)</span>
+                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (13)</span>
                         </div>
                         <p class="text-sm text-gray-500">Integrates Load Ads & Event Validation.</p>
                     </div>
@@ -5450,8 +5432,8 @@ HTML_TEMPLATE = """
 
             <!-- TAB 3A: BrightSDK -->
             <div id="tabContentBrightSDK" class="hidden">
-                <div id="brightSkadCard" class="bg-white rounded-xl shadow-md p-4">
-                    <div id="brightSkadLayout" class="gap-3">
+                <div class="bg-white rounded-xl shadow-md p-4">
+                    <div class="flex flex-col gap-3">
                         <div class="flex flex-wrap items-center gap-2 bg-indigo-50 p-2.5 rounded-lg border border-indigo-100">
                             <label for="brightSkadPresetSelect" class="text-sm font-semibold text-gray-700 whitespace-nowrap">Bright/SKAds preset:</label>
                             <select id="brightSkadPresetSelect" class="h-9 min-w-[220px] px-3 border rounded-md shadow-sm text-xs bg-white">
@@ -5460,35 +5442,29 @@ HTML_TEMPLATE = """
                             <button id="reloadBrightSkadPresetsBtn" type="button" class="h-9 shrink-0 rounded border border-indigo-200 bg-white px-3 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">Reload</button>
                             <span id="brightSkadPresetStatus" class="text-xs text-slate-500">C-192-iOS sẽ được chọn mặc định.</span>
                         </div>
-                        <div class="flex flex-wrap items-center gap-2 bg-gray-50 p-2.5 rounded-lg border">
+                        <div class="flex items-center gap-2 bg-gray-50 p-2.5 rounded-lg border">
                             <span class="text-sm font-semibold text-gray-700 whitespace-nowrap">Upload IPA:</span>
                             <input type="file" id="brightSdkFileInput" accept=".ipa" class="hidden">
                             <button id="importBrightSdkBtn" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 px-3 rounded shadow text-xs">Choose IPA</button>
                             <button id="clearBrightSdkBtn" class="bg-slate-200 hover:bg-slate-300 text-gray-800 font-semibold py-2 px-3 rounded shadow text-xs">Clear</button>
-                            <div class="flex flex-wrap items-center gap-x-6 gap-y-1 ml-4 text-sm text-slate-600">
-                                <div>
-                                    <span class="font-semibold">App Name:</span>
-                                    <span id="brightSdkAppNameValue" class="font-mono text-slate-800 ml-1">Not Found</span>
-                                </div>
-                                <div>
-                                    <span class="font-semibold">BrightSDK version:</span>
-                                    <span id="brightSdkVersionValue" class="font-mono text-slate-800 ml-1">Not Found</span>
-                                </div>
+                        </div>
+                        <div class="bg-gray-50 p-2.5 rounded-lg border text-sm text-slate-600 space-y-1">
+                            <div>
+                                <span class="font-semibold">App Name:</span>
+                                <span id="brightSdkAppNameValue" class="font-mono text-slate-800 ml-1">Not Found</span>
+                            </div>
+                            <div>
+                                <span class="font-semibold">BrightSDK version:</span>
+                                <span id="brightSdkVersionValue" class="font-mono text-slate-800 ml-1">Not Found</span>
                             </div>
                         </div>
-                        <div id="brightSkadCompare" class="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                        <div class="bg-white rounded-lg border border-slate-200 overflow-hidden">
                             <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-3 py-2 border-b">
-                                <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
-                                    <div class="font-semibold text-sm text-slate-700">Bright/SKAds comparison</div>
-                                    <label class="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none">
-                                        <input id="brightSkadNotPassedOnly" type="checkbox">
-                                        Show only not PASSED (STRANGE / MISSING / FAILED)
-                                    </label>
-                                </div>
+                                <div class="font-semibold text-sm text-slate-700">Bright/SKAds comparison</div>
                                 <div id="brightSkadCompareSummary" class="text-xs text-slate-500">Upload IPA để bắt đầu compare.</div>
                             </div>
                             <div id="brightSkadExtraWarning" class="hidden px-3 py-2 text-xs text-amber-800 bg-amber-50 border-b border-amber-200"></div>
-                            <div id="brightSkadCompareScroll">
+                            <div class="overflow-auto max-h-[32rem]">
                                 <table class="min-w-full text-xs">
                                     <thead class="bg-gray-50 sticky top-0 z-10">
                                         <tr>
@@ -7680,14 +7656,12 @@ HTML_TEMPLATE = """
             });
             const rows = [];
             if (expectedVersion) {
-                // A preset "NOT FOUND" means the build must not contain BrightData.
-                const wantedVersion = expectedVersion.toLowerCase() === 'not found' ? '' : expectedVersion;
                 rows.push({
                     kind: 'BrightData',
                     label: 'BrightData',
                     actual: actualVersion || 'NOT FOUND',
                     expected: expectedVersion,
-                    status: actualVersion === wantedVersion ? 'PASSED' : (actualVersion ? 'FAILED' : 'MISSING'),
+                    status: actualVersion === expectedVersion ? 'PASSED' : (actualVersion ? 'FAILED' : 'MISSING'),
                 });
             }
             expectedIdentifiers.forEach(identifier => {
@@ -7701,13 +7675,9 @@ HTML_TEMPLATE = """
                 });
             });
             const extraIdentifiers = actualIdentifiers.filter(identifier => !expectedKeys.has(identifier.toLowerCase()));
-            // In the IPA but not in the preset: listed first, outside the PASSED count.
-            const strangeRows = extraIdentifiers.map(identifier => ({
-                kind: 'SKAdNetwork', label: identifier, actual: identifier, expected: 'NOT IN PRESET', status: 'STRANGE',
-            }));
             return {
                 preset_name: presetName || '',
-                rows: strangeRows.concat(rows),
+                rows,
                 extra_identifiers: extraIdentifiers,
                 expected_identifier_count: expectedIdentifiers.length,
                 actual_identifier_count: actualIdentifiers.length,
@@ -7716,13 +7686,7 @@ HTML_TEMPLATE = """
             };
         }
 
-        let brightSkadLastCompare = null;
-        document.getElementById('brightSkadNotPassedOnly')?.addEventListener('change', () => {
-            renderBrightSkadComparison(brightSkadLastCompare);
-            document.getElementById('brightSkadCompareScroll').scrollTop = 0;
-        });
         function renderBrightSkadComparison(compare) {
-            brightSkadLastCompare = compare;
             const body = document.getElementById('brightSkadCompareBody');
             const summary = document.getElementById('brightSkadCompareSummary');
             const warning = document.getElementById('brightSkadExtraWarning');
@@ -7738,20 +7702,13 @@ HTML_TEMPLATE = """
             const passedCount = Number.isFinite(compare.passed_count)
                 ? compare.passed_count
                 : rows.filter(row => row.status === 'PASSED').length;
-            const strangeCount = rows.filter(row => row.status === 'STRANGE').length;
-            summary.textContent = `${passedCount}/${rows.length - strangeCount} PASSED${strangeCount ? ` · ${strangeCount} STRANGE` : ''} · ${compare.preset_name || 'Bright/SKAds preset'}`;
-            // The filter only hides rows; the summary always counts the whole list.
-            const notPassedOnly = !!document.getElementById('brightSkadNotPassedOnly')?.checked;
-            const shownRows = notPassedOnly ? rows.filter(row => String(row.status || 'MISSING').toUpperCase() !== 'PASSED') : rows;
-            body.innerHTML = !shownRows.length
-                ? '<tr><td colspan="4" class="py-3 px-3 text-center text-green-600 font-semibold">Tất cả đều PASSED.</td></tr>'
-                : shownRows.map(row => {
+            summary.textContent = `${passedCount}/${rows.length} PASSED · ${compare.preset_name || 'Bright/SKAds preset'}`;
+            body.innerHTML = rows.map(row => {
                 const status = String(row.status || 'MISSING').toUpperCase();
                 const passed = status === 'PASSED';
                 const failed = status === 'FAILED';
-                const strange = status === 'STRANGE';
-                const statusClass = passed ? 'text-green-600' : (failed ? 'text-red-600' : (strange ? 'text-purple-700' : 'text-amber-700'));
-                const statusIcon = passed ? '✓' : (failed ? '✕' : (strange ? '?' : '—'));
+                const statusClass = passed ? 'text-green-600' : (failed ? 'text-red-600' : 'text-amber-700');
+                const statusIcon = passed ? '✓' : (failed ? '✕' : '—');
                 return `<tr class="border-b last:border-b-0 hover:bg-gray-50">
                     <td class="py-2 px-3 text-center font-semibold ${statusClass}" title="${escapeHTML(status)}">${statusIcon} <span class="text-[10px]">${escapeHTML(status)}</span></td>
                     <td class="py-2 px-3 font-semibold text-slate-800 break-all">${escapeHTML(row.label || row.kind || '')}</td>
@@ -7765,7 +7722,7 @@ HTML_TEMPLATE = """
                 warning.innerHTML = '';
             } else {
                 warning.classList.remove('hidden');
-                warning.innerHTML = `<div class="font-semibold">Warning: ${extras.length} identifier(s) có trong IPA nhưng không có trong preset (các dòng STRANGE ở đầu bảng).</div>`;
+                warning.innerHTML = `<div class="font-semibold mb-1">Warning: ${extras.length} identifier(s) có trong IPA nhưng không có trong preset.</div><div class="font-mono break-all">${extras.map(value => escapeHTML(value)).join('<br>')}</div>`;
             }
         }
 
