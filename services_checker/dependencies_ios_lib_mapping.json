@@ -39,9 +39,6 @@
   "TaurusX - MAX": {
     "adapter": "pod:TaurusxAdsSDK/AppLovinAdapter"
   },
-  "Voodoo": {
-    "adapter": "pod:IronSourceVoodooAdapter"
-  },
   "Yeahmobi/ Maticoo": {
     "adapter": "pod:ISzMaticooAdapter",
     "native": "pod:zMaticoo"
