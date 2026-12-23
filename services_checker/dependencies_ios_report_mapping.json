@@ -1,0 +1,236 @@
+{
+  "LevelPlay / ironSource": {
+    "adapter": "pod:IronSourceSDK|spm:unity-mediation-iads-swift-package",
+    "native": "pod:IronSourceSDK|spm:unity-mediation-iads-swift-package"
+  },
+  "MAX / AppLovin": {
+    "adapter": "pod:IronSourceAppLovinAdapter|spm:levelplay-applovin-adapter-swift-package",
+    "native": "pod:AppLovinSDK|spm:applovin-max-swift-package"
+  },
+  "BidMachine": {
+    "adapter": "pod:IronSourceBidMachineAdapter|spm:levelplay-bidmachine-adapter-swift-package",
+    "native": "pod:BidMachine|spm:bidmachine-spm"
+  },
+  "Bigo Ads": {
+    "adapter": "pod:IronSourceBigoAdapter|spm:levelplay-bigo-adapter-swift-package",
+    "native": "pod:BigoADS"
+  },
+  "Chartboost": {
+    "adapter": "pod:IronSourceChartboostAdapter|spm:levelplay-chartboost-adapter-swift-package",
+    "native": "pod:ChartboostSDK|spm:chartboost-monetization-ios-sdk"
+  },
+  "Digital Turbine (fyber)": {
+    "adapter": "pod:IronSourceFyberAdapter|spm:levelplay-fyber-adapter-swift-package",
+    "native": "pod:Fyber_Marketplace_SDK|spm:dtexchangesdk-ios-spm"
+  },
+  "Google (AdMob and Ad Manager)": {
+    "adapter": "pod:IronSourceAdMobAdapter|spm:levelplay-admob-adapter-swift-package",
+    "native": "pod:Google-Mobile-Ads-SDK|spm:swift-package-manager-google-mobile-ads"
+  },
+  "HyprMX": {
+    "adapter": "pod:IronSourceHyprMXAdapter|spm:levelplay-hyprmx-adapter-swift-package",
+    "native": "pod:HyprMX"
+  },
+  "InMobi": {
+    "adapter": "pod:IronSourceInMobiAdapter|spm:levelplay-inmobi-adapter-swift-package",
+    "native": "pod:InMobiSDK|spm:inmobisdk-swift-package"
+  },
+  "LINE Ads/FiveAd": {
+    "adapter": "pod:IronSourceLineAdapter|spm:levelplay-line-adapter-swift-package",
+    "native": "pod:FiveAd"
+  },
+  "Liftoff Monetization": {
+    "adapter": "pod:IronSourceVungleAdapter|spm:levelplay-vungle-adapter-swift-package",
+    "native": "pod:VungleAds|spm:vungleadssdk-swiftpackagemanager"
+  },
+  "Meta Audience Network": {
+    "adapter": "pod:IronSourceFacebookAdapter|spm:levelplay-facebook-adapter-swift-package",
+    "native": "pod:FBAudienceNetwork|spm:fbaudiencenetwork"
+  },
+  "Mintegral": {
+    "adapter": "pod:IronSourceMintegralAdapter|spm:levelplay-mintegral-adapter-swift-package",
+    "native": "pod:MintegralAdSDK|spm:mintegraladsdk-swift-package"
+  },
+  "Mobilefuse": {
+    "adapter": "pod:IronSourceMobileFuseAdapter|spm:levelplay-mobilefuse-adapter-swift-package",
+    "native": "pod:MobileFuseSDK|spm:mobilefuse-ios-sdk-spm"
+  },
+  "Moloco": {
+    "adapter": "pod:IronSourceMolocoAdapter|spm:levelplay-moloco-adapter-swift-package",
+    "native": "pod:MolocoSDKiOS|spm:moloco-sdk-ios-spm"
+  },
+  "myTarget (VK Ads)": {
+    "adapter": "pod:IronSourceMyTargetAdapter|spm:levelplay-mytarget-adapter-swift-package",
+    "native": "pod:myTargetSDK"
+  },
+  "Ogury": {
+    "adapter": "pod:IronSourceOguryAdapter|spm:levelplay-ogury-adapter-swift-package",
+    "native": "pod:OgurySdk|spm:ogury-sdk-spm"
+  },
+  "Pangle": {
+    "adapter": "pod:IronSourcePangleAdapter|spm:levelplay-pangle-adapter-swift-package",
+    "native": "pod:Ads-Global|spm:adsglobalpackage"
+  },
+  "PubMatic (OpenWrap)": {
+    "adapter": "pod:LevelPlayPubMaticAdapter|spm:levelplay-pubmatic-adapter-swift-package",
+    "native": "pod:OpenWrapSDK|spm:openwrapsdk-swift-package"
+  },
+  "SuperAwesome": {
+    "adapter": "pod:IronSourceSuperAwesomeAdapter|spm:levelplay-superawesome-adapter-swift-package",
+    "native": "pod:SuperAwesome|spm:sa-mobile-sdk-ios-spm"
+  },
+  "UnityAds": {
+    "adapter": "pod:IronSourceUnityAdsAdapter|spm:levelplay-unityads-adapter-swift-package",
+    "native": "pod:UnityAds|spm:unity-ads-swift-package"
+  },
+  "Verve / Pubnative": {
+    "adapter": "pod:IronSourceVerveAdapter|spm:levelplay-verve-adapter-swift-package",
+    "native": "pod:HyBid|spm:hybid-ios-spm-sdk"
+  },
+  "Voodoo": {
+    "adapter": "pod:IronSourceVoodooAdapter|spm:levelplay-voodoo-adapter-swift-package",
+    "native": "spm:ios-sdk-swiftpackage"
+  },
+  "Yandex": {
+    "adapter": "pod:IronSourceYandexAdapter|spm:levelplay-yandex-adapter-swift-package",
+    "native": "pod:YandexMobileAds"
+  },
+  "YSO": {
+    "adapter": "pod:IronSourceYSOAdapter|spm:levelplay-yso-adapter-swift-package",
+    "native": "pod:YsoNetworkSDK"
+  },
+  "Ascendx": {
+    "adapter": "pod:AscendXLevelPlayV9Adapter",
+    "native": "pod:AscendXSDK"
+  },
+  "Kidoz": {
+    "adapter": "pod:KidozIronSourceAdapter",
+    "native": "pod:KidozSDK|pod:PradoSDK"
+  },
+  "Yeahmobi/ Maticoo": {
+    "adapter": "pod:ISzMaticooAdapter",
+    "native": "pod:zMaticoo"
+  },
+  "TaurusX": {
+    "adapter": "pod:TaurusxAdsSDK/IronSourceAdapter",
+    "native": "pod:TaurusxAdsSDK"
+  },
+  "Adsurge": {
+    "adapter": "pod:AdSurgeADNAdapterForLevelPlay",
+    "native": "pod:AdSurgeADN"
+  },
+  "ironSource - MAX": {
+    "adapter": "pod:AppLovinMediationIronSourceAdapter|spm:applovin-max-swift-package-ironsource"
+  },
+  "MAX / AppLovin - MAX": {
+    "native": "pod:AppLovinSDK|spm:applovin-max-swift-package"
+  },
+  "BidMachine - MAX": {
+    "adapter": "pod:AppLovinMediationBidMachineAdapter|spm:applovin-max-swift-package-bidmachine"
+  },
+  "Bigo Ads - MAX": {
+    "adapter": "pod:AppLovinMediationBigoAdsAdapter|spm:applovin-max-swift-package-bigoads"
+  },
+  "Chartboost - MAX": {
+    "adapter": "pod:AppLovinMediationChartboostAdapter|spm:applovin-max-swift-package-chartboost"
+  },
+  "Digital Turbine (fyber) - MAX": {
+    "adapter": "pod:AppLovinMediationFyberAdapter|spm:applovin-max-swift-package-fyber"
+  },
+  "Google (AdMob and Ad Manager) - MAX": {
+    "adapter": "pod:AppLovinMediationGoogleAdapter|spm:applovin-max-swift-package-google"
+  },
+  "InMobi - MAX": {
+    "adapter": "pod:AppLovinMediationInMobiAdapter|spm:applovin-max-swift-package-inmobi"
+  },
+  "LINE Ads/FiveAd - MAX": {
+    "adapter": "pod:AppLovinMediationLineAdapter|spm:applovin-max-swift-package-line"
+  },
+  "Liftoff Monetization - MAX": {
+    "adapter": "pod:AppLovinMediationVungleAdapter|spm:applovin-max-swift-package-liftoff"
+  },
+  "Meta Audience Network - MAX": {
+    "adapter": "pod:AppLovinMediationFacebookAdapter|spm:applovin-max-swift-package-meta"
+  },
+  "Mintegral - MAX": {
+    "adapter": "pod:AppLovinMediationMintegralAdapter|spm:applovin-max-swift-package-mintegral"
+  },
+  "Mobilefuse - MAX": {
+    "adapter": "pod:AppLovinMediationMobileFuseAdapter|spm:applovin-max-swift-package-mobilefuse"
+  },
+  "Moloco - MAX": {
+    "adapter": "pod:AppLovinMediationMolocoAdapter|spm:applovin-max-swift-package-moloco"
+  },
+  "Ogury - MAX": {
+    "adapter": "pod:AppLovinMediationOguryPresageAdapter|spm:applovin-max-swift-package-ogury"
+  },
+  "Pangle - MAX": {
+    "adapter": "pod:AppLovinMediationByteDanceAdapter|spm:applovin-max-swift-package-pangle"
+  },
+  "PubMatic (OpenWrap) - MAX": {
+    "adapter": "pod:AppLovinMediationPubMaticAdapter|spm:applovin-max-swift-package-pubmatic"
+  },
+  "UnityAds - MAX": {
+    "adapter": "pod:AppLovinMediationUnityAdsAdapter|spm:applovin-max-swift-package-unityads"
+  },
+  "Verve / Pubnative - MAX": {
+    "adapter": "pod:AppLovinMediationVerveAdapter|spm:applovin-max-swift-package-verve"
+  },
+  "Voodoo - MAX": {
+    "adapter": "pod:VoodooMaxAdapter|spm:applovin-max-swift-package-helix"
+  },
+  "Yandex - MAX": {
+    "adapter": "pod:AppLovinMediationYandexAdapter|spm:applovin-max-swift-package-yandex"
+  },
+  "YSO - MAX": {
+    "adapter": "pod:AppLovinMediationYSONetworkAdapter|spm:applovin-max-swift-package-ysonetwork"
+  },
+  "Ascendx - MAX": {
+    "adapter": "pod:AscendXMAXAdapter"
+  },
+  "Yeahmobi/ Maticoo - MAX": {
+    "adapter": "pod:zMaticooMAXAdapter"
+  },
+  "TaurusX - MAX": {
+    "adapter": "pod:TaurusxAdsSDK/AppLovinAdapter"
+  },
+  "Prado - MAX": {
+    "adapter": "pod:PradoApplovinAdapter"
+  },
+  "Adsurge - MAX": {
+    "adapter": "pod:AdSurgeADNAdapterForMAX"
+  },
+  "Odeeo": {
+    "adapter": "pod:OdeeoSDK",
+    "native": "pod:OdeeoSDK"
+  },
+  "Adjust": {
+    "adapter": "pod:Adjust|spm:ios_sdk",
+    "native": "pod:Adjust|spm:ios_sdk"
+  },
+  "Facebook SDK": {
+    "adapter": "pod:FBSDKCoreKit|spm:facebook-ios-sdk",
+    "native": "pod:FBSDKCoreKit|spm:facebook-ios-sdk"
+  },
+  "AppMetrica": {
+    "native": "pod:AppMetricaAnalytics"
+  },
+  "Google UMP SDK": {
+    "native": "pod:GoogleUserMessagingPlatform|spm:swift-package-manager-google-user-messaging-platform"
+  },
+  "Firebase Analytics": {
+    "native": "pod:FirebaseAnalytics|spm:firebase-ios-sdk"
+  },
+  "Firebase Cloud Messaging": {
+    "native": "pod:FirebaseMessaging|spm:firebase-ios-sdk"
+  },
+  "Firebase Crashlytics": {
+    "native": "pod:FirebaseCrashlytics|spm:firebase-ios-sdk"
+  },
+  "Firebase Remote Config": {
+    "native": "pod:FirebaseRemoteConfig|spm:firebase-ios-sdk"
+  },
+  "Adjust/AdjustGoogleOd": {
+    "native": "pod:Adjust/AdjustGoogleOdm|pod:Adjust/AdjustGoogleOdmPlugin|spm:AdjustGoogleOdmPlugin"
+  }
+}
