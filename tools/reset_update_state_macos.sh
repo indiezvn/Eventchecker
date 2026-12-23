@@ -4,10 +4,10 @@ set -u
 
 APP_SUPPORT_DIR="${HOME}/Library/Application Support/EventInspector"
 MANIFEST_URL="https://raw.githubusercontent.com/indiezvn/Eventchecker/main/Updates_2_5/remote_manifest.json"
-TARGET_VERSION="2026-12-23-1-2.6.0-206011"
+TARGET_VERSION="2026-12-23-3-2.6.0-206012"
 
 echo "Event Inspector update reset (macOS)"
-echo "Target release: v2.6.0 (11)"
+echo "Target release: v2.6.0 (12)"
 echo "Target folder: ${APP_SUPPORT_DIR}"
 echo
 echo "Make sure Event Inspector is fully closed before continuing."
