@@ -57,7 +57,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 17
+RELEASE_SOURCE_BUILD = 18
 
 
 def _update_code(series, build):
@@ -1502,118 +1502,61 @@ def test_ios_os_trace_reader() -> None:
 
 
 def test_device_names_popup() -> None:
-    """Devices popup: add, rename and remove go to the shared list, never only to this computer."""
-    cache = lc._shared_device_names_cache
-    saved = (lc._user_data_dir, lc.connected_devices_info, lc.active_platform, lc.socketio.emit,
-             lc.requests.get, lc.requests.post, lc.SHARED_DEVICE_NAMES_SCRIPT_URL)
-    saved_cache = dict(cache)
-    sent, posted = [], []
-    phone, known = "00008101-001405582801401E", "R94Y40MZJ5T"
-    sheet = {"ok": True, "devices": [{"id": known, "name": "SS A16", "platform": "android"}]}
-    start = json.loads(json.dumps(sheet))
-
-    class Reply:
-        def __init__(self, body): self.body = json.loads(json.dumps(body))
-        def raise_for_status(self): pass
-        def json(self): return self.body
-
-    def relay(url, json=None, timeout=None):
-        posted.append((url, json))
-        sheet["devices"] = [d for d in sheet["devices"] if d["id"] != json["id"]]
-        if json["action"] == "set":
-            sheet["devices"].append({k: json[k] for k in ("id", "name", "platform")})
-        return Reply(sheet)
+    """Devices popup: list, add ID + name, rename a built-in device, remove; saved per machine."""
+    saved_dir, saved_devices, saved_platform, saved_emit = (lc._user_data_dir, lc.connected_devices_info,
+                                                            lc.active_platform, lc.socketio.emit)
+    sent = []
+    phone, builtin = "00008101-001405582801401E", "R94Y40MZJ5T"
+    saved_shared, lc._shared_device_names_cache["devices"] = lc._shared_device_names_cache["devices"], {}
     with tempfile.TemporaryDirectory() as tmp:
         try:
             lc._user_data_dir = lambda: tmp
             lc.active_platform = "ios"
             lc.connected_devices_info = [{"id": phone, "name": "iOS Device", "platform": "ios"}]
             lc.socketio.emit = lambda event, data=None, **kw: sent.append((event, data))
-            lc.requests.get = lambda url, **kw: Reply(sheet)
-            lc.requests.post = relay
-            lc.SHARED_DEVICE_NAMES_SCRIPT_URL = "https://relay.test/exec"
-            cache.update(devices=None, saves=0)
-            lc._custom_device_names_cache["path"] = None
             client = lc.app.test_client()
 
             def row(device_id):
                 return next((d for d in client.get("/api/devices/names").get_json()["devices"] if d["id"] == device_id), None)
-
-            def save(body):
-                return client.post("/api/devices/names", json=body)
-            client.get("/api/devices/names?refresh=1")
             _assert_equal(client.get("/api/devices/names").get_json()["devices"][0],
-                          {"id": phone, "name": "", "platform": "ios", "shared": False, "connected": True},
+                          {"id": phone, "name": "", "platform": "ios", "custom": False, "builtin": False, "connected": True},
                           "a connected phone without a name is listed first")
-            added = save({"platform": "ios", "id": " 00008101001405582801401e ", "name": " iPhone  12 "})
+            _assert_equal(row(builtin)["name"], "SS A16", "built-in devices are listed")
+            added = client.post("/api/devices/names", json={"platform": "ios", "id": " 00008101001405582801401e ", "name": " iPhone  12 "})
             _assert(added.status_code == 200 and added.get_json()["id"] == phone, f"the UDID is normalized: {added.get_json()}")
-            _assert_equal(posted[-1], ("https://relay.test/exec", {"action": "set", "id": phone, "name": "iPhone 12", "platform": "ios"}),
-                          "a new name is written to the shared list")
-            _assert_equal((row(phone)["shared"], lc.get_ios_device_name(phone)), (True, "iPhone 12"), "the shared name is used at once")
-            _assert(not (Path(tmp) / lc.CUSTOM_DEVICE_NAMES_FILENAME).exists(), "nothing is saved only on this computer")
+            _assert_equal((row(phone)["name"], row(phone)["custom"], lc.get_ios_device_name(phone)), ("iPhone 12", True, "iPhone 12"),
+                          "the added name is used")
             _assert_equal((sent[-1][0], sent[-1][1]["connected_devices"][0]["name"]), ("device_status", "iPhone 12"),
                           "a connected device shows its new name at once")
-
-            def late(url, **kw):
-                cache["saves"] += 1
-                return Reply(start)
-            lc.requests.get = late
-            lc._refresh_shared_device_names()
-            _assert_equal(lc.get_ios_device_name(phone), "iPhone 12", "an answer older than a save is not used")
-            for broken in (lambda url, **kw: Reply({"ok": False, "error": "server_error"}), lambda url, **kw: Reply([])):
-                asked = []
-                lc.requests.get = lambda url, **kw: (asked.append(url), broken(url))[1]
-                _assert(not lc._refresh_shared_device_names(), "no list from the script")
-                _assert_equal((asked, lc.get_ios_device_name(phone)), (["https://relay.test/exec"], "iPhone 12"),
-                              "the last list stays, not the older file on Git")
-            lc.requests.get = lambda url, **kw: Reply(sheet)
-            save({"platform": "android", "id": known, "name": "Máy của Trúc"})
-            _assert_equal(lc.get_device_name(known), "Máy của Trúc", "a shared device can be renamed")
-            count = len(posted)
+            client.post("/api/devices/names", json={"platform": "android", "id": builtin, "name": "Máy của Trúc"})
+            _assert_equal(lc.get_device_name(builtin), "Máy của Trúc", "a built-in device can be renamed")
+            lc._custom_device_names_cache["path"] = None
+            _assert_equal(lc.get_device_name(builtin), "Máy của Trúc", "names survive a restart")
             for bad in ({"platform": "ios", "id": "123", "name": "x"}, {"platform": "android", "id": "a b", "name": "x"},
                         {"platform": "android", "id": "ABC123", "name": " "}, {"platform": "web", "id": "ABC123", "name": "x"},
                         {"platform": "android", "id": "ABC123", "name": "<img src=x>"}, [], None):
-                _assert_equal(save(bad).status_code, 400, f"refused: {bad}")
-            _assert_equal(len(posted), count, "a refused name is not sent")
-
-            def offline(url, **kw): raise OSError("offline")
-
-            def slow(url, **kw): raise lc.requests.exceptions.ReadTimeout()
-            for broken, text in ((offline, "Chưa lưu được"), (slow, "chưa chắc đã lưu"),
-                                 (lambda url, **kw: Reply({"ok": False, "error": "busy"}), "máy khác"),
-                                 (lambda url, **kw: Reply([]), "Chưa lưu được")):
-                lc.requests.post = broken
-                failed = save({"platform": "android", "id": known, "name": "Khác"})
-                _assert(failed.status_code == 502 and text in failed.get_json()["error"], f"a failed save says so: {failed.get_json()}")
-                _assert_equal(lc.get_device_name(known), "Máy của Trúc", "a failed save changes nothing")
-            _assert_equal(client.post("/api/devices/names/delete", json={"id": known}).status_code, 502, "a failed remove says so")
-            lc.requests.post = relay
-            _assert(client.post("/api/devices/names/delete", json={"id": known}).get_json()["ok"], "remove a shared device")
-            _assert_equal((row(known), lc.get_device_name(known)), (None, known), "a removed device does not come back from the code")
-            _assert_equal(client.post("/api/devices/names/delete", json={"id": known}).status_code, 404, "unknown device")
-            lc._save_custom_device_names({known: {"name": "Cũ", "platform": "android"}, phone: {"name": "Cũ", "platform": "ios"}})
-            _assert_equal((row(known)["name"], row(known)["shared"], lc.get_ios_device_name(phone)), ("Cũ", False, "iPhone 12"),
-                          "a name kept by an older build stays visible, and the shared name wins")
-            save({"platform": "android", "id": known, "name": "Cũ"})
-            _assert_equal((row(known)["shared"], known in lc._custom_device_names()), (True, False), "sharing it clears the old copy")
+                _assert_equal(client.post("/api/devices/names", json=bad).status_code, 400, f"refused: {bad}")
+            _assert(client.post("/api/devices/names/delete", json={"id": builtin}).get_json()["ok"], "remove a name")
+            _assert_equal(lc.get_device_name(builtin), "SS A16", "a built-in device goes back to its own name")
+            _assert_equal(client.post("/api/devices/names/delete", json={"id": builtin}).status_code, 404, "built-in devices stay")
             page = client.get("/").get_data(as_text=True)
-            for needle in ('id="openDeviceNamesBtn"', 'id="deviceNamesModal"', 'id="deviceNamesBody"',
-                           f'<a id="btnOpenSheet_DeviceNames" href="{lc.SHARED_DEVICE_NAMES_SHEET_URL}"'):
+            for needle in ('id="openDeviceNamesBtn"', 'id="deviceNamesModal"', 'id="deviceNamesBody"'):
                 _assert(needle in page, f"Devices popup is missing {needle}")
         finally:
-            (lc._user_data_dir, lc.connected_devices_info, lc.active_platform, lc.socketio.emit,
-             lc.requests.get, lc.requests.post, lc.SHARED_DEVICE_NAMES_SCRIPT_URL) = saved
+            (lc._user_data_dir, lc.connected_devices_info, lc.active_platform, lc.socketio.emit) = (
+                saved_dir, saved_devices, saved_platform, saved_emit)
             lc._custom_device_names_cache.update(path=None, devices={})
-            cache.update(saved_cache)
+            lc._shared_device_names_cache["devices"] = saved_shared
 
 
 def test_shared_device_names() -> None:
-    """The file on Git is the first list when the script cannot be used, and the last list survives offline."""
+    """The shared list comes from Git, survives offline, and a name added on this computer wins."""
     data = json.loads((ROOT / "shared_device_names.json").read_text(encoding="utf-8"))
     shared = lc._sanitize_shared_device_names(data)
     _assert_equal(len(shared), len(data["devices"]), "every shared device must be valid and listed once")
-    saved = (lc._user_data_dir, lc.requests.get, lc._shared_device_names_cache["devices"], lc.connected_devices_info,
-             lc.SHARED_DEVICE_NAMES_SCRIPT_URL)
+    for names, platform in ((lc.DEVICE_NAMES, "android"), (lc.IOS_DEVICE_NAMES, "ios")):
+        _assert(all(shared.get(i, {}).get("platform") == platform for i in names), "the shared list keeps the devices known before")
+    saved = (lc._user_data_dir, lc.requests.get, lc._shared_device_names_cache["devices"], lc.connected_devices_info)
     phone = "00008101-001405582801401E"
 
     class Reply:
@@ -1623,12 +1566,12 @@ def test_shared_device_names() -> None:
     def offline(url, **kw): raise OSError("offline")
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            lc._user_data_dir, lc.connected_devices_info, lc.SHARED_DEVICE_NAMES_SCRIPT_URL = (lambda: tmp), [], ""
+            lc._user_data_dir, lc.connected_devices_info = (lambda: tmp), []
             lc._shared_device_names_cache["devices"] = {}
             lc.requests.get = lambda url, **kw: Reply({"devices": [
                 {"id": phone.lower(), "name": "Team phone", "platform": "ios"}, {"id": "BAD", "name": "<b>", "platform": "android"}, 5]})
             row = next(d for d in lc.app.test_client().get("/api/devices/names?refresh=1").get_json()["devices"] if d["id"] == phone)
-            _assert_equal((row["name"], row["shared"]), ("Team phone", True), "a shared name is listed")
+            _assert_equal((row["name"], row["custom"], row["builtin"]), ("Team phone", False, True), "a shared name is listed")
             _assert_equal(lc.get_ios_device_name(phone), "Team phone", "a shared name is used")
             _assert("BAD" not in lc._shared_device_names(), "names with markup are refused")
             for broken in (offline, lambda url, **kw: Reply({}), lambda url, **kw: Reply([])):
@@ -1637,9 +1580,10 @@ def test_shared_device_names() -> None:
                 _assert_equal(lc.get_ios_device_name(phone), "Team phone", "the last shared list stays")
             lc._shared_device_names_cache["devices"] = None
             _assert_equal(lc.get_ios_device_name(phone), "Team phone", "the kept copy is used after an offline restart")
+            lc._save_custom_device_names({phone: {"name": "Mine", "platform": "ios"}})
+            _assert_equal(lc.get_ios_device_name(phone), "Mine", "the name added on this computer wins")
         finally:
-            (lc._user_data_dir, lc.requests.get, lc._shared_device_names_cache["devices"], lc.connected_devices_info,
-             lc.SHARED_DEVICE_NAMES_SCRIPT_URL) = saved
+            (lc._user_data_dir, lc.requests.get, lc._shared_device_names_cache["devices"], lc.connected_devices_info) = saved
             lc._custom_device_names_cache.update(path=None, devices={})
 
 
@@ -5769,7 +5713,7 @@ def test_load_ads_open_sheet_button() -> None:
     for tab in ("LoadAds", "LoadAdsExt"):
         _assert(f'<a id="btnOpenSheet_{tab}" href="{sheet}" target="_blank"' in rendered,
                 f"Open Sheet button is missing on {tab}")
-    _assert("function openLoadAdsSheet(event, " in rendered and "api = '/api/load-ads/open-sheet'" in rendered,
+    _assert("function openLoadAdsSheet(event)" in rendered and "fetch('/api/load-ads/open-sheet'" in rendered,
             "desktop Open Sheet goes through the server")
     original_windows = getattr(lc.webview, "windows", None) if lc.webview else None
     opened = []
@@ -5787,8 +5731,6 @@ def test_load_ads_open_sheet_button() -> None:
             _assert_equal(client.post("/api/load-ads/open-sheet", data={"url": "https://evil.example"}).get_json(),
                           {"ok": True}, "the desktop app opens the sheet")
             _assert_equal(opened, [sheet], "only the fixed sheet link is opened")
-            _assert_equal(client.post("/api/devices/open-sheet").get_json(), {"ok": True}, "the Devices sheet opens too")
-            _assert_equal(opened[1:], [lc.SHARED_DEVICE_NAMES_SHEET_URL], "only the fixed Devices sheet link is opened")
     finally:
         webbrowser.open = original_open
         if lc.webview:
