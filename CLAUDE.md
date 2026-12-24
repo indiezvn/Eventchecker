@@ -50,6 +50,14 @@ These rules are mandatory for work in this repository.
   - `services_checker/dependencies_ios_lib_mapping.json`
   - `services_checker/dependencies_ios_report_mapping.json`
 
+## Logs shown in the tool
+
+- Every log shown in the tool must be the real log from the device, exactly as the phone sent it. Never edit, decode, translate, re-encode, or "clean up" its text.
+- iOS escapes such as `\M-b\M^@\M^Y` stay as they are on screen, in copies, and in exports of the log.
+- Empty and missing values are kept too: `null` is shown as `null`, `""` as `""`. Never swap one for the other, hide them, or replace them with a blank or `-`.
+- "Convert to JSON" only builds the JSON layout: it joins split lines and drops the `\134` escapes that the JSON needs dropped. All other text keeps the log's own characters.
+- Code may decode a private copy to parse or compare (for example Default Config against the sheet), but the build value shown to the user must be the log's own text.
+
 ## Git and worktrees
 
 - Do not run `git reset --hard`, force-push, overwrite a user file, or delete data without explicit approval.
