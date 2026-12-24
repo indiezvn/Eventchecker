@@ -5,8 +5,8 @@
 # that number is MAJOR*100000 + MINOR*1000 + BUILD and must never go down.
 # The marker must stay the only vX.Y.Z(N) text in this file.
 APP_VERSION = "2.6.0"
-APP_BUILD = 15
-APP_UPDATE_MARKER = "v2.6.0(206015)"
+APP_BUILD = 16
+APP_UPDATE_MARKER = "v2.6.0(206016)"
 
 import csv
 import io
@@ -5251,7 +5251,7 @@ HTML_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:,"> <!-- Fix lỗi Favicon 404 -->
-    <title>Event Inspector v2.6.0 (15)</title>
+    <title>Event Inspector v2.6.0 (16)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
     <style>
@@ -5466,7 +5466,7 @@ HTML_TEMPLATE = """
                     <div>
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-xl font-bold text-gray-700">Event Inspector</h1>
-                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (15)</span>
+                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (16)</span>
                         </div>
                         <p class="text-sm text-gray-500">Integrates Load Ads & Event Validation.</p>
                     </div>
@@ -15266,9 +15266,14 @@ def clear_update_cache():
 
 
 # Waits (up to 30 s) for the old app process ($1) to exit, then opens the bundle ($2).
+# For a moment after the exit macOS still lists the old app as running: `open` then
+# talks to the dead process and fails (-600), so open again until the app is up.
 MACOS_RELAUNCH_SCRIPT = (
     'i=0; while kill -0 "$1" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i+1)); done; '
-    'exec /usr/bin/open -a "$2"'
+    'i=0; while [ "$i" -lt 10 ]; do sleep 0.5; '
+    'if /usr/bin/open -a "$2"; then sleep 1; '
+    'case "$(/bin/ps -axo command=)" in *"$2/Contents/MacOS/"*) exit 0;; esac; fi; '
+    'i=$((i+1)); done; exit 1'
 )
 
 
