@@ -14,6 +14,7 @@
     {"id": "00008030-0009398422F3C02E", "name": "Ipad Gen 9", "platform": "ios"},
     {"id": "c1ae4200716a97b5b92a377a255d80fc002e7908", "name": "7 Plus white", "platform": "ios"},
     {"id": "2327f3aecd8ddc636571c6a8572f87f4fdbcfac0", "name": "7 Plus black", "platform": "ios"},
-    {"id": "00008101-001405582801401E", "name": "Iphone 12", "platform": "ios"}
+    {"id": "00008101-001405582801401E", "name": "Iphone 12", "platform": "ios"},
+    {"id": "00008120-000E75A63644C01E", "name": "IP 14 promax", "platform": "ios"}
   ]
 }
