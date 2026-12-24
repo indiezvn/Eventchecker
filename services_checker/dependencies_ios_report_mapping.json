@@ -93,7 +93,7 @@
   },
   "Yandex": {
     "adapter": "pod:IronSourceYandexAdapter|spm:levelplay-yandex-adapter-swift-package",
-    "native": "pod:YandexMobileAds"
+    "native": "pod:YandexMobileAds|spm:yandex-ads-sdk-ios"
   },
   "YSO": {
     "adapter": "pod:IronSourceYSOAdapter|spm:levelplay-yso-adapter-swift-package",
@@ -213,7 +213,7 @@
     "native": "pod:FBSDKCoreKit|spm:facebook-ios-sdk"
   },
   "AppMetrica": {
-    "native": "pod:AppMetricaAnalytics"
+    "native": "pod:AppMetricaAnalytics|spm:appmetrica-sdk-ios"
   },
   "Google UMP SDK": {
     "native": "pod:GoogleUserMessagingPlatform|spm:swift-package-manager-google-user-messaging-platform"
