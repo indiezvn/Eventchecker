@@ -57,7 +57,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 14
+RELEASE_SOURCE_BUILD = 15
 
 
 def _update_code(series, build):
@@ -1389,13 +1389,8 @@ def test_ios_os_trace_reader() -> None:
             lc._restart_ios_log_readers = lambda: calls.append("restart")
             lc.ios_os_trace_failed_devices.clear()
             _assert(lc._load_ui_settings()["ios_os_trace"] is False, "os_trace must be off by default")
-            plain = lc._resolve_ios_syslog_command("udid-1")
-            _assert((plain[0], plain[1], plain[2], plain[4]) == ("/venv/bin/python", "-u", "-c", "udid-1")
-                    and lc.IOS_USB_RELAY_BRIDGE_MARKER in plain[3], "off by default must read plain syslog over USB")
-            lc.ios_usb_relay_failed_devices.add("udid-1")
             _assert_equal(lc._resolve_ios_syslog_command("udid-1"), ["/bin/tidevice", "-u", "udid-1", "syslog"],
-                          "a phone the USB bridge cannot read must fall back to tidevice")
-            lc.ios_usb_relay_failed_devices.clear()
+                          "off by default must read plain syslog")
             client = lc.app.test_client()
             _assert('id="iosOsTraceBtn" type="button" data-on="false"' in client.get("/").get_data(as_text=True),
                     "the button must show OFF by default")
@@ -1413,13 +1408,13 @@ def test_ios_os_trace_reader() -> None:
                           "without pymobiledevice3 the reader must use tidevice")
             lc._perf_ios_python = lambda: "/venv/bin/python"
             lc.ios_os_trace_failed_devices.add("udid-1")
-            _assert(lc.IOS_USB_RELAY_BRIDGE_MARKER in lc._resolve_ios_syslog_command("udid-1")[3], "a failed os_trace device must fall back")
+            _assert_equal(lc._resolve_ios_syslog_command("udid-1")[0], "/bin/tidevice", "a failed os_trace device must fall back")
             lc.ios_os_trace_failed_devices.clear()
 
             off = client.post("/api/ui-settings", json={"ios_os_trace": False}).get_json()
             _assert(off["ok"] and off["ios_os_trace"] is False, f"switch off failed: {off}")
             _assert_equal(calls, ["restart"], "switching the mode must restart the iOS readers")
-            _assert(lc.IOS_USB_RELAY_BRIDGE_MARKER in lc._resolve_ios_syslog_command("udid-1")[3], "off must read plain syslog")
+            _assert_equal(lc._resolve_ios_syslog_command("udid-1")[0], "/bin/tidevice", "off must read plain syslog")
             client.post("/api/ui-settings", json={"ios_os_trace": False})
             _assert_equal(calls, ["restart"], "an unchanged mode must not restart the readers")
             _assert_equal(client.post("/api/ui-settings", json={"ios_os_trace": "yes"}).status_code, 400, "non-bool must be refused")
@@ -1499,118 +1494,6 @@ def test_ios_os_trace_reader() -> None:
         "Nov 30 15:58:09 Galaxy-iphone maild[77] <Notice>: system notice",
         "Nov 30 15:58:09 Galaxy-iphone PixelArt(libxpc.dylib)[48297] <Error>: an error",
     ], "bridge output must keep Default+ lines and the app's Info lines in tidevice format")
-
-
-def test_device_names_popup() -> None:
-    """Devices popup: list, add ID + name, rename a built-in device, remove; saved per machine."""
-    saved_dir, saved_devices, saved_platform, saved_emit = (lc._user_data_dir, lc.connected_devices_info,
-                                                            lc.active_platform, lc.socketio.emit)
-    sent = []
-    phone, builtin = "00008101-001405582801401E", "R94Y40MZJ5T"
-    with tempfile.TemporaryDirectory() as tmp:
-        try:
-            lc._user_data_dir = lambda: tmp
-            lc.active_platform = "ios"
-            lc.connected_devices_info = [{"id": phone, "name": "iOS Device", "platform": "ios"}]
-            lc.socketio.emit = lambda event, data=None, **kw: sent.append((event, data))
-            client = lc.app.test_client()
-
-            def row(device_id):
-                return next((d for d in client.get("/api/devices/names").get_json()["devices"] if d["id"] == device_id), None)
-            _assert_equal(client.get("/api/devices/names").get_json()["devices"][0],
-                          {"id": phone, "name": "", "platform": "ios", "custom": False, "builtin": False, "connected": True},
-                          "a connected phone without a name is listed first")
-            _assert_equal(row(builtin)["name"], "SS A16", "built-in devices are listed")
-            added = client.post("/api/devices/names", json={"platform": "ios", "id": " 00008101001405582801401e ", "name": " iPhone  12 "})
-            _assert(added.status_code == 200 and added.get_json()["id"] == phone, f"the UDID is normalized: {added.get_json()}")
-            _assert_equal((row(phone)["name"], row(phone)["custom"], lc.get_ios_device_name(phone)), ("iPhone 12", True, "iPhone 12"),
-                          "the added name is used")
-            _assert_equal((sent[-1][0], sent[-1][1]["connected_devices"][0]["name"]), ("device_status", "iPhone 12"),
-                          "a connected device shows its new name at once")
-            client.post("/api/devices/names", json={"platform": "android", "id": builtin, "name": "Máy của Trúc"})
-            _assert_equal(lc.get_device_name(builtin), "Máy của Trúc", "a built-in device can be renamed")
-            lc._custom_device_names_cache["path"] = None
-            _assert_equal(lc.get_device_name(builtin), "Máy của Trúc", "names survive a restart")
-            for bad in ({"platform": "ios", "id": "123", "name": "x"}, {"platform": "android", "id": "a b", "name": "x"},
-                        {"platform": "android", "id": "ABC123", "name": " "}, {"platform": "web", "id": "ABC123", "name": "x"},
-                        {"platform": "android", "id": "ABC123", "name": "<img src=x>"}, [], None):
-                _assert_equal(client.post("/api/devices/names", json=bad).status_code, 400, f"refused: {bad}")
-            _assert(client.post("/api/devices/names/delete", json={"id": builtin}).get_json()["ok"], "remove a name")
-            _assert_equal(lc.get_device_name(builtin), "SS A16", "a built-in device goes back to its own name")
-            _assert_equal(client.post("/api/devices/names/delete", json={"id": builtin}).status_code, 404, "built-in devices stay")
-            page = client.get("/").get_data(as_text=True)
-            for needle in ('id="openDeviceNamesBtn"', 'id="deviceNamesModal"', 'id="deviceNamesBody"'):
-                _assert(needle in page, f"Devices popup is missing {needle}")
-        finally:
-            (lc._user_data_dir, lc.connected_devices_info, lc.active_platform, lc.socketio.emit) = (
-                saved_dir, saved_devices, saved_platform, saved_emit)
-            lc._custom_device_names_cache.update(path=None, devices={})
-
-
-def test_popup_keyboard() -> None:
-    """Ctrl+A stays inside the open popup, Esc closes only the top one, Log Details uses the window."""
-    html = lc.app.test_client().get("/").get_data(as_text=True)
-    close_map = html[html.index("const POPUP_CLOSE_BUTTONS = {"):]
-    close_map = dict(re.findall(r"(\w+): '(\w+)'", close_map[:close_map.index("};")]))
-    _assert_equal(sorted(close_map), ["deviceNamesModal", "jsonModal", "logDetailModal", "packageHistoryModal", "packageQuickFilterEditor",
-                                      "perfSessionsModal"], "Esc must not close the running Package Log Stream screen")
-    for popup, button in close_map.items():
-        _assert(f'id="{popup}"' in html and f'id="{button}"' in html, f"{popup} or its close button {button} is missing")
-    for needle in ("if (e.key !== 'Escape' || e.isComposing || e.repeat || e.defaultPrevented) return;",
-                   "POPUP_CLOSE_BUTTONS[topmostOpenPopup()?.id]", "selectPopupText(modal);", "packageQuickFilterEditor: 'tbody',"):
-        _assert(needle in html, f"popup keyboard code is missing {needle}")
-    _assert('style="width: 97vw; height: 95vh;"' in html[html.index('id="logDetailModal"'):][:400], "Log Details must fill the window")
-
-
-def test_usb_only_device_readers() -> None:
-    """The iOS syslog bridge opens USB only and copies bytes untouched; Wi-Fi ADB devices are ignored."""
-    import io
-    opened = []
-    chunks = [b"Dec 24 11:00:11 iPhone Game[1] <Notice>: caf\xc3", b"\xa9\n\x00", b""]
-
-    async def fake_usbmux(serial=None, connection_type=None):
-        opened.append((serial, connection_type))
-        return object()
-
-    class FakeRelay:
-        def __init__(self, lockdown):
-            self.service = self
-
-        async def connect(self):
-            opened.append("connect")
-
-        async def recv_any(self, length):
-            return chunks.pop(0)
-
-    fake_modules = {
-        "pymobiledevice3": types.ModuleType("pymobiledevice3"),
-        "pymobiledevice3.lockdown": types.SimpleNamespace(create_using_usbmux=fake_usbmux),
-        "pymobiledevice3.services": types.ModuleType("pymobiledevice3.services"),
-        "pymobiledevice3.services.syslog": types.SimpleNamespace(SyslogService=FakeRelay),
-    }
-    saved = {name: sys.modules.get(name) for name in fake_modules}
-    saved_argv, saved_stdout = sys.argv, sys.stdout
-    raw = io.BytesIO()
-    try:
-        sys.modules.update(fake_modules)
-        sys.argv = ["-c", "udid-9"]
-        sys.stdout = types.SimpleNamespace(buffer=raw)
-        exec(compile(lc.IOS_USB_RELAY_BRIDGE_SOURCE, "bridge", "exec"), {"__name__": "__main__"})
-    finally:
-        sys.argv, sys.stdout = saved_argv, saved_stdout
-        for name, module in saved.items():
-            if module is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = module
-    _assert_equal(opened, [("udid-9", "USB"), "connect"], "the bridge must open the phone over USB only")
-    _assert_equal(raw.getvalue().decode("utf-8"), "Dec 24 11:00:11 iPhone Game[1] <Notice>: café\n\x00",
-                  "a character cut between two packets must survive, and a closed stream must end the bridge")
-    for device_id, wifi in (("R58M123ABC", False), ("emulator-5554", False), ("127.0.0.1:5555", False),
-                            ("192.168.1.20:5555", True), ("adb-R58M-abc._adb-tls-connect._tcp", True)):
-        _assert_equal(lc._adb_id_is_wifi(device_id), wifi, f"Wi-Fi detection for {device_id}")
-    source = Path(lc.__file__).read_text(encoding="utf-8")
-    _assert("ids = {did for did in ids if not _adb_id_is_wifi(did)}" in source, "the ADB device list must drop Wi-Fi devices")
 
 
 def test_ios_full_log_launch() -> None:
@@ -3388,7 +3271,7 @@ def test_log_detail_joins_split_json() -> None:
         _assert(needle in html, f"split-log JSON join is missing {needle}")
     # iOS syslog writes a backslash as \134; both parts are decoded before the
     # JSON is read, so an iOS split config joins like an Android one.
-    for needle in ("function decodeIosSyslogEscapes(text) {", r"return source.replace(pattern, part => part === '\\134' ? '\\' : LOG_BACKSLASH);",
+    for needle in ("function decodeIosSyslogEscapes(text) {", "return String(text || '').replace(/\\\\134/g, '\\\\');",
                    "const first = decodeIosSyslogEscapes(logMessageCore(",
                    "let part = decodeIosSyslogEscapes(logMessageCore("):
         _assert(needle in html, f"iOS split-log JSON join is missing {needle}")
@@ -3411,9 +3294,6 @@ def _run_split_json_join_in_js(html: str) -> None:
     ]
     old_rows = ['10-28 14:51:52.553 14638 14787 I Unity   : [RemoteConfig] Svc->Get: {"a":"12',
                 '10-28 14:51:52.553 14638 14787 I Unity   : [RemoteConfig] Svc->Get: 34","b":[1,2]}']
-    # iOS: non-ASCII characters are \\M-x / \\M^x bytes, which are not valid JSON escapes.
-    ios_rows = ['[RemoteConfig] Tips->Get: {"Name":"Tips","_currentValueString":"{\\134"a\\134":\\134"Pixel\\M-b\\M^@\\M^Ys Gi',
-                '[RemoteConfig] Tips->Get: ft\\134",\\134"b\\134":\\134"Caf\\M-C\\M-)\\134"}"}']
     script = js + """
 function getRowText(r) { return r; } function getRowMessageText(r) { return ''; }
 function joinRows(rows) {
@@ -3421,9 +3301,9 @@ function joinRows(rows) {
   var json = extractJsonFromText(groups[0].text);
   return {groups: groups.length, rows: groups[0].rows.length, json: json ? JSON.parse(json) : null};
 }
-JSON.stringify({firebase: joinRows(%s), old: joinRows(%s), ios: joinRows(%s), shown: restoreLogBackslashes(joinRows(%s).json._currentValueString), plain: decodeIosSyslogEscapes('a\\\\100b'),
+JSON.stringify({firebase: joinRows(%s), old: joinRows(%s),
   tag: '[[Firebase,RemoteConfig]] hi'.search(JSON_START_PATTERN), array: '[Ads] list: [1,2]'.search(JSON_START_PATTERN)});
-""" % (json.dumps(firebase_rows), json.dumps(old_rows), json.dumps(ios_rows), json.dumps(ios_rows))
+""" % (json.dumps(firebase_rows), json.dumps(old_rows))
     with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as handle:
         handle.write(script)
     try:
@@ -3439,10 +3319,6 @@ JSON.stringify({firebase: joinRows(%s), old: joinRows(%s), ios: joinRows(%s), sh
     _assert_equal(inner["rewards"][0], {"step": 9, "reward": {"hint": 3}, "note": "Chest"},
                   "the repeated [[Firebase,RemoteConfig]] tag must be dropped from continuation lines")
     _assert_equal(inner["rewards"][1]["reward"], {"booster_radar_seconds": 900}, "words cut across lines must rejoin")
-    _assert_equal(result["ios"]["rows"], 2, "an iOS log with non-ASCII text must join")
-    _assert_equal(result["shown"], '{"a":"Pixel\\M-b\\M^@\\M^Ys Gift","b":"Caf\\M-C\\M-)"}',
-                  "only \\134 is dropped to read the JSON: the text stays exactly as the phone logged it")
-    _assert_equal(result["plain"], "a\\100b", "text without iOS escapes is left alone")
     _assert_equal(result["old"]["json"], {"a": "1234", "b": [1, 2]}, "a log that repeats the whole prefix still joins")
     _assert_equal((result["tag"], result["array"]), (-1, 12), "a [[Tag,Tag]] prefix is not JSON; a [1,2] array still is")
 
@@ -8065,47 +7941,6 @@ def test_default_config_check() -> None:
     long_get = next(row for row in module.compare_config_check(ios_cfg_get, ios_sheet) if row["key"] == "Long")
     _assert((long_get["status"], long_get.get("from_get")) == ("MATCH", True),
             f"a cut _LogConfigs value is checked in full with the ->Get print: {long_get}")
-    # iOS can cut the line without the <…> mark, and lose the space where it cuts ->Get.
-    get_tips = get_ios.replace("LongRepository", "TipsRepository")
-    bare_log = "\n".join([
-        ios_start % ("Tips", '{\\134"a\\134":\\134"Mark X - sw'),
-        ios_head + 'MobileFirebaseRemoteConfigService->_FetchComplete: {"isFaulted":true}',
-        get_tips + '{"Name":"Tips","_currentValueString":"{\\134"a\\134":\\134"Mark X',
-        get_tips + '- switch\\134",\\134"b\\134":\\134"Skipits\\134",\\134"c\\134":\\134"one two\\134"}"}',
-    ])
-    bare_cfg = module.parse_config_check_log(bare_log)
-    _assert(bare_cfg["Tips"].get("truncated") and bare_cfg["Tips"]["defaultValue"] == '{"a":"Mark X - sw',
-            f"a value without its end is cut, and the next print is not joined to it: {bare_cfg['Tips']}")
-
-    def bare_row(sheet_text):
-        return module.compare_config_check(bare_cfg, {"Tips": sheet_text})[0]
-    bare = bare_row('{"a": "Mark X - switch", "b": "Skip\'its", "c": "one two"}')
-    _assert((bare["status"], bare.get("space_lost_at_cut"), len(bare["detail"])) == ("DIFF", [".a"], 1)
-            and bare["detail"][0].startswith(".b:"),
-            f"only the real difference is listed, not the space lost at the cut: {bare}")
-    real_space = bare_row('{"a": "Mark X - switch", "b": "Skip\'its", "c": "onetwo"}')
-    _assert_equal(len(real_space["detail"]), 2, "a space that differs away from the cut is still reported")
-    _assert_equal(bare_row('{"a": "Mark X - switch", "b": "Skipits", "c": "one two"}')["status"], "MATCH_SPLIT_ARTIFACT",
-                  "only a space lost at the cut: not a DIFF")
-    # The build value is shown as the phone logged it, never decoded.
-    as_logged = module.compare_config_check(ios_cfg, dict(ios_sheet, Speed='{"enabled": false, "name": "Cafe"}'))
-    speed = next(row for row in as_logged if row["key"] == "Speed")
-    _assert("Caf\\M-C\\M-)" in speed["detail"][0] and "é" not in speed["detail"][0],
-            f"the build value must be the log's own text: {speed['detail']}")
-    # null and "" are shown as they are in the log, never swapped or left blank.
-    null_line = ios_head + 'MobileFirebaseRemoteConfigService->_LogConfigs: {"label":"allConfigs","key":"%s","defaultValue":%s}'
-    null_cfg = module.parse_config_check_log("\n".join([
-        null_line % ("NullConfig", "null"), null_line % ("BlankConfig", '""'), null_line % ("NullField", '"{\\134"a\\134":null,\\134"b\\134":\\134"\\134"}"')]))
-    shown = {row["key"]: (row["status"], row["detail"]) for row in module.compare_config_check(null_cfg, {})}
-    _assert_equal(shown["NullConfig"][1], ["Giá trị trong build = null"], "a null build value is shown as null")
-    _assert_equal(shown["BlankConfig"][1], ['Giá trị trong build = ""'], "an empty build value is shown as empty text")
-    _assert_equal(shown["NullField"][1], ['Giá trị trong build = {"a": null, "b": ""}'], "null and empty fields are kept")
-    wanted = {"NullConfig": "text", "BlankConfig": "text", "NullField": '{"a": "x", "b": null}'}
-    shown = {row["key"]: (row["status"], row["detail"]) for row in module.compare_config_check(null_cfg, wanted)}
-    _assert(shown["NullConfig"][0] == "DIFF" and "build = null |" in shown["NullConfig"][1][0], f"null DIFF: {shown['NullConfig']}")
-    _assert(shown["BlankConfig"][0] == "DIFF" and 'build = "" |' in shown["BlankConfig"][1][0], f"empty DIFF: {shown['BlankConfig']}")
-    _assert('build = null | sheet = "x"' in shown["NullField"][1][0] and 'build = "" | sheet = null' in shown["NullField"][1][1],
-            f"a null or empty field is shown with its value: {shown['NullField']}")
     # A build value shaped like another config (same first key) while the sheet differs: say so.
     mixed = module.compare_config_check(
         {"LevelConfig": {"value": "", "defaultValue": '{"layouts":{"tutorial":{"slot_1":["1","2"],"deck":["3"]}}}', "split": False},
@@ -8451,9 +8286,6 @@ TESTS: List[Callable[[], None]] = [
     test_platform_switch_drops_stale_device_status_contract,
     test_ios_reader_singleton_contract,
     test_ios_transport_fallback_contract,
-    test_device_names_popup,
-    test_popup_keyboard,
-    test_usb_only_device_readers,
     test_ios_full_log_launch,
     test_ios_os_trace_reader,
     test_clear_app_data,

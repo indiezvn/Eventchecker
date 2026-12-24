@@ -5,8 +5,8 @@
 # that number is MAJOR*100000 + MINOR*1000 + BUILD and must never go down.
 # The marker must stay the only vX.Y.Z(N) text in this file.
 APP_VERSION = "2.6.0"
-APP_BUILD = 14
-APP_UPDATE_MARKER = "v2.6.0(206014)"
+APP_BUILD = 15
+APP_UPDATE_MARKER = "v2.6.0(206015)"
 
 import csv
 import io
@@ -2406,51 +2406,11 @@ IOS_LEVELPLAY_CALLBACK_KEYS = {
     "[Ad,LevelPlay,Mrec] LevelPlayMrecWrapper->_OnAdDisplayed": "Mrec _OnAdDisplayed",
 }
 
-# --- Device names the user added (saved per machine, never part of a release) ---
-CUSTOM_DEVICE_NAMES_FILENAME = "device_names.json"
-CUSTOM_DEVICE_NAME_MAX = 60
-_custom_device_names_lock = threading.Lock()
-_custom_device_names_cache = {"path": None, "devices": {}}
-
-
-def _custom_device_names():
-    """{device id: {"name", "platform"}} added in the Devices popup; they win over the built-in names."""
-    path = os.path.join(_user_data_dir(), CUSTOM_DEVICE_NAMES_FILENAME)
-    with _custom_device_names_lock:
-        if _custom_device_names_cache["path"] != path:
-            devices = {}
-            try:
-                with open(path, "r", encoding="utf-8") as handle:
-                    raw = json.load(handle)
-                for device_id, item in (raw.items() if isinstance(raw, dict) else ()):
-                    if isinstance(item, dict) and item.get("platform") in ("android", "ios") and str(item.get("name") or "").strip():
-                        devices[str(device_id)] = {"name": str(item["name"]).strip(), "platform": item["platform"]}
-            except (OSError, ValueError):
-                pass
-            _custom_device_names_cache.update(path=path, devices=devices)
-        return dict(_custom_device_names_cache["devices"])
-
-
-def _save_custom_device_names(devices):
-    path = os.path.join(_user_data_dir(), CUSTOM_DEVICE_NAMES_FILENAME)
-    with _custom_device_names_lock:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp_path = f"{path}.tmp"
-        with open(tmp_path, "w", encoding="utf-8") as handle:
-            json.dump(devices, handle, ensure_ascii=False, indent=2)
-        os.replace(tmp_path, path)
-        _custom_device_names_cache.update(path=path, devices=dict(devices))
-
-
-def _custom_device_name(device_id):
-    return (_custom_device_names().get(device_id) or {}).get("name", "")
-
-
 def get_device_name(device_id):
-    return _custom_device_name(device_id) or DEVICE_NAMES.get(device_id) or IOS_DEVICE_NAMES.get(device_id) or device_id
+    return DEVICE_NAMES.get(device_id) or IOS_DEVICE_NAMES.get(device_id) or device_id
 
 def get_ios_device_name(device_id):
-    return _custom_device_name(device_id) or IOS_DEVICE_NAMES.get(device_id) or "iOS Device"
+    return IOS_DEVICE_NAMES.get(device_id) or "iOS Device"
 
 def _short_device_id(device_id, length=8):
     if not device_id:
@@ -2674,18 +2634,6 @@ def _normalize_ios_udid(value):
     if len(cleaned) == 40:
         return cleaned.lower()
     return str(value).strip()
-
-def _adb_id_is_wifi(device_id):
-    """An ADB device connected over Wi-Fi ("192.168.1.5:5555", "adb-..._adb-tls-connect._tcp").
-
-    This application uses USB only. Emulators ("emulator-5554", "127.0.0.1:5555") are local.
-    """
-    device_id = str(device_id or "").strip()
-    if "._tcp" in device_id:
-        return True
-    host, separator, port = device_id.rpartition(":")
-    return bool(separator) and port.isdigit() and host.casefold() not in ("127.0.0.1", "localhost", "[::1]")
-
 
 def _tidevice_row_is_usb(line):
     """The ConnType column (last) of a `tidevice list` row is USB.
@@ -2937,31 +2885,6 @@ async def main(udid):
         out.flush()
 asyncio.run(main(sys.argv[1]))
 '''
-# The normal reader: the same syslog_relay data as tidevice, over the USB cable only.
-# tidevice decodes each network packet on its own (a character cut between two packets
-# ends it), keeps running silently after the iPhone closes the stream, and may use
-# Wi-Fi when the cable is out. This bridge copies the bytes as they are and exits
-# when the stream closes, so the device manager starts a new one at once.
-IOS_USB_RELAY_BRIDGE_MARKER = "eventinspector-ios-usb-relay"
-IOS_USB_RELAY_BRIDGE_SOURCE = r'''# eventinspector-ios-usb-relay
-import asyncio, sys
-from pymobiledevice3.lockdown import create_using_usbmux
-from pymobiledevice3.services.syslog import SyslogService
-async def main(udid):
-    lockdown = await create_using_usbmux(serial=udid, connection_type="USB")
-    relay = SyslogService(lockdown)
-    await relay.connect()
-    out = sys.stdout.buffer
-    while True:
-        chunk = await relay.service.recv_any(65536)
-        if not chunk:
-            return
-        out.write(chunk)
-        out.flush()
-asyncio.run(main(sys.argv[1]))
-'''
-# Devices where the USB relay bridge gave no logs: read them with tidevice.
-ios_usb_relay_failed_devices = set()
 # Devices where the os_trace bridge gave no logs: read them with tidevice
 # until the mode is switched again or the app restarts.
 ios_os_trace_failed_devices = set()
@@ -2976,11 +2899,7 @@ def _resolve_ios_syslog_command(device_id):
         python = _perf_ios_python()
         if python:
             return [python, "-u", "-c", IOS_OS_TRACE_BRIDGE_SOURCE, device_id]
-    if device_id not in ios_usb_relay_failed_devices:
-        python = _perf_ios_python()
-        if python:
-            return [python, "-u", "-c", IOS_USB_RELAY_BRIDGE_SOURCE, device_id]
-    # Without pymobiledevice3: tidevice. Discovery has already restricted the
+    # Prefer tidevice for iOS syslog; discovery has already restricted the
     # device ID to a physical USB transport.
     tidevice = _resolve_ios_tool("tidevice")
     if tidevice:
@@ -5155,7 +5074,7 @@ HTML_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:,"> <!-- Fix lỗi Favicon 404 -->
-    <title>Event Inspector v2.6.0 (14)</title>
+    <title>Event Inspector v2.6.0 (15)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
     <style>
@@ -5370,7 +5289,7 @@ HTML_TEMPLATE = """
                     <div>
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-xl font-bold text-gray-700">Event Inspector</h1>
-                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (14)</span>
+                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (15)</span>
                         </div>
                         <p class="text-sm text-gray-500">Integrates Load Ads & Event Validation.</p>
                     </div>
@@ -5403,10 +5322,7 @@ HTML_TEMPLATE = """
                         <button id="clearAllBtn" class="text-sm font-semibold py-2 px-3 rounded-lg transition-colors shadow-sm bg-red-500 hover:bg-red-600 text-white">Clear All</button>
                     </div>
                     <div class="text-right p-2.5 rounded-lg bg-gray-50 border min-w-[360px] max-w-[520px]">
-                        <div class="flex items-center justify-between gap-3 mb-1 border-b pb-1">
-                            <p class="text-sm font-semibold text-gray-700">Connected Devices:</p>
-                            <button id="openDeviceNamesBtn" type="button" class="text-xs font-semibold text-indigo-600 hover:underline" title="Xem danh sách device và thêm ID + tên">+ Add device</button>
-                        </div>
+                        <p class="text-sm font-semibold text-gray-700 mb-1 border-b pb-1">Connected Devices:</p>
                         <div id="deviceList" class="text-sm text-gray-600 whitespace-nowrap overflow-hidden text-ellipsis">
                              <p class="text-orange-500">WAITING...</p>
                         </div>
@@ -6372,41 +6288,8 @@ HTML_TEMPLATE = """
         </div>
     </div>
 
-    <div id="deviceNamesModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 hidden">
-        <div class="bg-white rounded-xl shadow-lg p-5 flex flex-col" style="width: min(860px, 96vw); max-height: 88vh;">
-            <div class="flex justify-between items-center border-b pb-3 mb-3">
-                <h2 class="text-lg font-bold text-gray-800">Devices</h2>
-                <button id="closeDeviceNamesModal" type="button" class="text-gray-500 hover:text-gray-800 text-2xl font-bold leading-none" aria-label="Close">&times;</button>
-            </div>
-            <form id="deviceNamesForm" class="flex flex-wrap items-end gap-2 mb-2">
-                <label class="text-xs font-semibold text-gray-700">Platform
-                    <select id="deviceNamePlatform" class="mt-1 block py-1.5 px-2 text-sm border rounded-md">
-                        <option value="android">Android</option>
-                        <option value="ios">iOS</option>
-                    </select>
-                </label>
-                <label class="text-xs font-semibold text-gray-700 flex-1" style="min-width: 260px;">Device ID
-                    <input id="deviceNameId" type="text" autocomplete="off" spellcheck="false" placeholder="ID trong adb devices, hoặc UDID của iPhone" class="mt-1 block w-full py-1.5 px-2 text-sm font-mono border rounded-md">
-                </label>
-                <label class="text-xs font-semibold text-gray-700" style="width: 200px;">Tên device
-                    <input id="deviceNameText" type="text" autocomplete="off" maxlength="60" placeholder="Ví dụ: iPhone 12" class="mt-1 block w-full py-1.5 px-2 text-sm border rounded-md">
-                </label>
-                <button id="deviceNameSave" type="submit" class="text-sm font-semibold py-2 px-4 rounded-lg shadow-sm bg-indigo-600 hover:bg-indigo-700 text-white">Lưu</button>
-            </form>
-            <p id="deviceNamesMessage" class="text-xs mb-2" style="min-height: 1rem;"></p>
-            <div class="overflow-auto border rounded-md">
-                <table class="w-full text-sm">
-                    <thead class="text-left text-xs text-gray-500 border-b bg-gray-50"><tr>
-                        <th class="py-2 px-3">Tên</th><th class="px-3">Device ID</th><th class="px-3">Platform</th><th class="px-3">Trạng thái</th><th class="px-3"></th>
-                    </tr></thead>
-                    <tbody id="deviceNamesBody"></tbody>
-                </table>
-            </div>
-        </div>
-    </div>
-
     <div id="logDetailModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 hidden">
-        <div class="bg-white rounded-xl shadow-lg p-4 flex flex-col" style="width: 97vw; height: 95vh;">
+        <div class="bg-white rounded-xl shadow-lg p-6 w-3/4 h-2/3 flex flex-col">
             <div class="flex justify-between items-center border-b pb-3 mb-4">
                 <h2 class="text-xl font-bold text-gray-800">Log Details</h2>
                 <div class="flex items-center gap-3">
@@ -7384,9 +7267,8 @@ HTML_TEMPLATE = """
             if ((row.sheet_invisible || []).length) notes.push(`sheet có ký tự vô hình (${row.sheet_invisible.join(', ')}): đã bỏ qua rồi so`);
             if (row.sheet_escaped) notes.push(`sheet ghi dạng ${CONFIG_CHECK_BSL}" (copy từ log): đã bỏ dấu ${CONFIG_CHECK_BSL} rồi so`);
             if (row.split_in_log) notes.push('log bị cắt thành nhiều dòng, đã ghép lại');
-            if (row.from_get) notes.push('dòng _LogConfigs bị iOS cắt: so bằng giá trị đầy đủ của dòng ->Get');
+            if (row.from_get) notes.push('dòng _LogConfigs bị iOS cắt (<…>): so bằng giá trị đầy đủ của dòng ->Get');
             if ((row.confirmed_by_get || []).length) notes.push(`mất dấu cách ở chỗ cắt dòng log (${row.confirmed_by_get.join(', ')}), dòng ->Get vẫn có nên không tính là lỗi`);
-            if ((row.space_lost_at_cut || []).length) notes.push(`mất dấu cách ở chỗ cắt dòng log (${row.space_lost_at_cut.join(', ')}), không tính là lỗi`);
             if (row.remote_empty === false) notes.push('có remote value: game có thể không dùng default này');
             return notes;
         }
@@ -9752,18 +9634,8 @@ HTML_TEMPLATE = """
         // iOS syslog writes a backslash as the octal escape \\134, so an escaped
         // quote inside a JSON string (\\") arrives as \\134". Decode it before
         // reading JSON; the raw log shown to the user keeps the original text.
-        // Nothing else is converted: every other escape (\\M-b, \\M^@...) is shown exactly as
-        // the phone logged it. Its backslash is held by LOG_BACKSLASH while the JSON is
-        // read (it is not a JSON escape) and put back by restoreLogBackslashes.
-        const LOG_BACKSLASH = '\\uE000';
         function decodeIosSyslogEscapes(text) {
-            const source = String(text || '');
-            // With \\134 in the line, any other backslash is an iOS escape too.
-            const pattern = source.includes('\\\\134') ? /\\\\134|\\\\/g : /\\\\(?=M[-^])/g;
-            return source.replace(pattern, part => part === '\\\\134' ? '\\\\' : LOG_BACKSLASH);
-        }
-        function restoreLogBackslashes(text) {
-            return String(text || '').split(LOG_BACKSLASH).join('\\\\');
+            return String(text || '').replace(/\\\\134/g, '\\\\');
         }
 
         function logMessageCore(text) {
@@ -9881,7 +9753,7 @@ HTML_TEMPLATE = """
                 if (jsonStr) {
                     try {
                         const parsed = expandNestedJson(JSON.parse(jsonStr));
-                        const pretty = restoreLogBackslashes(JSON.stringify(parsed, null, 2));
+                        const pretty = JSON.stringify(parsed, null, 2);
                         const metaLines = [];
                         if (headerLine) metaLines.push(`context: ${headerLine}`);
                         else if (evt) metaLines.push(`event_name: ${evt}`);
@@ -9964,81 +9836,6 @@ HTML_TEMPLATE = """
                     '</ul>';
             } else {
                 deviceListEl.innerHTML = `<p class="text-orange-500">${status.message || 'Waiting...'}</p>`;
-            }
-        });
-
-        // --- Devices popup: known devices, add an ID + name, rename, remove ---
-        const deviceNamesModal = document.getElementById('deviceNamesModal');
-        let deviceNameRows = [];
-        function setDeviceNamesMessage(text, ok = false) {
-            const el = document.getElementById('deviceNamesMessage');
-            el.textContent = text;
-            el.className = `text-xs mb-2 ${ok ? 'text-green-600' : 'text-red-600'}`;
-        }
-        function renderDeviceNames(devices) {
-            deviceNameRows = Array.isArray(devices) ? devices : [];
-            document.getElementById('deviceNamesBody').innerHTML = deviceNameRows.map((d, i) => `
-                <tr class="border-b">
-                    <td class="py-2 px-3 font-semibold text-gray-800">${d.name ? escapeHTML(d.name) : '<span class="text-orange-500 font-normal">Chưa có tên</span>'}</td>
-                    <td class="px-3 font-mono text-xs text-gray-600 break-all">${escapeHTML(d.id)}</td>
-                    <td class="px-3 text-gray-600">${d.platform === 'ios' ? 'iOS' : 'Android'}</td>
-                    <td class="px-3 whitespace-nowrap ${d.connected ? 'text-green-600 font-semibold' : 'text-gray-400'}">${d.connected ? 'Đang kết nối' : '-'}</td>
-                    <td class="px-3 whitespace-nowrap text-right">
-                        <button type="button" data-device-edit="${i}" class="text-xs font-semibold text-indigo-600 hover:underline">${d.name ? 'Sửa tên' : 'Đặt tên'}</button>
-                        ${d.custom ? `<button type="button" data-device-delete="${i}" class="ml-3 text-xs font-semibold text-red-600 hover:underline" title="${d.builtin ? 'Trả về tên có sẵn trong tool' : 'Xóa khỏi danh sách'}">${d.builtin ? 'Về tên gốc' : 'Xóa'}</button>` : ''}
-                    </td>
-                </tr>`).join('');
-        }
-        async function requestDeviceNames(url, body) {
-            const options = body
-                ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-                : { cache: 'no-store' };
-            try {
-                const data = await (await fetch(url, options)).json();
-                if (!data.ok) { setDeviceNamesMessage(data.error || 'Không lưu được.'); return false; }
-                renderDeviceNames(data.devices);
-                return true;
-            } catch (e) {
-                setDeviceNamesMessage('Không kết nối được với tool.');
-                return false;
-            }
-        }
-        document.getElementById('openDeviceNamesBtn').addEventListener('click', () => {
-            document.getElementById('deviceNamesForm').reset();
-            document.getElementById('deviceNamePlatform').value = activePlatform === 'ios' ? 'ios' : 'android';
-            setDeviceNamesMessage('');
-            deviceNamesModal.classList.remove('hidden');
-            requestDeviceNames('/api/devices/names');
-        });
-        document.getElementById('closeDeviceNamesModal').addEventListener('click', () => deviceNamesModal.classList.add('hidden'));
-        document.getElementById('deviceNamesForm').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const name = document.getElementById('deviceNameText').value;
-            const saved = await requestDeviceNames('/api/devices/names', {
-                platform: document.getElementById('deviceNamePlatform').value,
-                id: document.getElementById('deviceNameId').value,
-                name,
-            });
-            if (!saved) return;
-            document.getElementById('deviceNameId').value = '';
-            document.getElementById('deviceNameText').value = '';
-            setDeviceNamesMessage(`Đã lưu ${name.trim()}.`, true);
-        });
-        document.getElementById('deviceNamesBody').addEventListener('click', async (e) => {
-            const edit = e.target.closest('[data-device-edit]');
-            const remove = e.target.closest('[data-device-delete]');
-            const row = deviceNameRows[Number(edit?.dataset.deviceEdit ?? remove?.dataset.deviceDelete)];
-            if (!row) return;
-            if (edit) {
-                document.getElementById('deviceNamePlatform').value = row.platform;
-                document.getElementById('deviceNameId').value = row.id;
-                const input = document.getElementById('deviceNameText');
-                input.value = row.name;
-                input.focus();
-                input.select();
-                setDeviceNamesMessage('');
-            } else if (await requestDeviceNames('/api/devices/names/delete', { id: row.id })) {
-                setDeviceNamesMessage(row.builtin ? 'Đã trả về tên gốc.' : `Đã xóa ${row.name}.`, true);
             }
         });
 
@@ -10493,76 +10290,6 @@ HTML_TEMPLATE = """
             }
             if (target.closest('button, input, select, textarea, label, a, [role="button"], .resizer')) return;
             clearPackageLiveSelection();
-        });
-
-        // --- Ctrl+A / Cmd+A inside a popup selects only that popup's text ---
-        const POPUP_SELECT_ALL_TARGETS = {
-            logDetailModal: '#logDetailContent',
-            jsonModal: '#jsonContent',
-            packageStreamModal: 'tbody',
-            packageHistoryModal: '#packageHistoryTableBody',
-            packageQuickFilterEditor: 'tbody',
-            deviceNamesModal: 'tbody',
-            perfSessionsModal: 'tbody',
-        };
-        // Esc closes only the popup on top, through its own close button. The Package
-        // Log Stream screen is not here: it is where a capture runs, not an overlay.
-        const POPUP_CLOSE_BUTTONS = {
-            logDetailModal: 'closeLogDetailModal',
-            jsonModal: 'closeJsonModal',
-            packageHistoryModal: 'closePackageHistoryModal',
-            packageQuickFilterEditor: 'closePackageQuickFilterEditor',
-            perfSessionsModal: 'perfSessionsClose',
-            deviceNamesModal: 'closeDeviceNamesModal',
-        };
-        function topmostOpenPopup() {
-            let top = null;
-            let topZ = -1;
-            Object.keys(POPUP_SELECT_ALL_TARGETS).forEach(id => {
-                const modal = document.getElementById(id);
-                if (!modal || !modal.getClientRects().length) return;
-                const z = Number(getComputedStyle(modal).zIndex) || 0;
-                if (z >= topZ) { top = modal; topZ = z; }
-            });
-            return top;
-        }
-        function selectPopupText(modal) {
-            const content = modal.querySelector(POPUP_SELECT_ALL_TARGETS[modal.id]);
-            if (!content) return;
-            const range = document.createRange();
-            range.selectNodeContents(content);
-            const selection = window.getSelection();
-            selection.removeAllRanges();
-            selection.addRange(range);
-        }
-        document.addEventListener('keydown', (e) => {
-            if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'a') return;
-            const active = document.activeElement;
-            const modal = topmostOpenPopup();
-            if (!modal) return;
-            const typing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
-            // A text box in the popup keeps its own select-all; one behind it does not.
-            if (typing && modal.contains(active)) return;
-            e.preventDefault();
-            selectPopupText(modal);
-        });
-        document.addEventListener('keydown', (e) => {
-            if (e.key !== 'Escape' || e.isComposing || e.repeat || e.defaultPrevented) return;
-            if (perfHelp.anchor) return;  // Esc closes the open help tip first
-            const closeId = POPUP_CLOSE_BUTTONS[topmostOpenPopup()?.id];
-            if (!closeId) return;
-            e.preventDefault();
-            document.getElementById(closeId)?.click();
-        });
-        // The desktop window's own Select All (menu) does not go through keydown.
-        document.addEventListener('selectionchange', () => {
-            const selection = window.getSelection();
-            if (!selection || selection.isCollapsed || !selection.rangeCount) return;
-            const modal = topmostOpenPopup();
-            if (!modal || modal.contains(selection.anchorNode)) return;
-            const range = selection.getRangeAt(0);
-            if (range.commonAncestorContainer !== modal && range.commonAncestorContainer.contains(modal)
-                && range.intersectsNode(modal)) selectPopupText(modal);
         });
 
         // --- Ctrl+C to copy selected package log rows ---
@@ -12013,86 +11740,6 @@ def ui_settings_api():
         # turns the mode the wrong way.
         socketio.emit('ios_os_trace_mode', {'on': stored["ios_os_trace"]})
     return jsonify({"ok": True, **_load_ui_settings()})
-
-
-def _device_list_payload():
-    """Every known device: built-in names, names the user added, and connected phones without a name."""
-    custom = _custom_device_names()
-    with lock:
-        connected = {str(item.get("id")): item.get("platform") for item in connected_devices_info if item.get("id")}
-    rows = {}
-    for platform, names in (("android", DEVICE_NAMES), ("ios", IOS_DEVICE_NAMES)):
-        for device_id, name in names.items():
-            rows[device_id] = {"id": device_id, "name": name, "platform": platform, "custom": False, "builtin": True}
-    for device_id, item in custom.items():
-        rows[device_id] = {"id": device_id, **item, "custom": True, "builtin": device_id in rows}
-    for device_id, platform in connected.items():
-        rows.setdefault(device_id, {"id": device_id, "name": "", "platform": platform, "custom": False, "builtin": False})
-    for device_id, row in rows.items():
-        row["connected"] = device_id in connected
-    return sorted(rows.values(), key=lambda row: (not row["connected"], row["platform"], row["name"].casefold(), row["id"]))
-
-
-def _refresh_connected_device_names():
-    """Show a new name at once instead of on the next device pass."""
-    global connected_devices_info
-    with lock:
-        platform = active_platform
-        ids = [item.get("id") for item in connected_devices_info if item.get("platform") == platform]
-    devices = [_make_device_info(device_id, platform) for device_id in ids]
-    if not devices:
-        return
-    with lock:
-        if active_platform != platform:
-            return
-        connected_devices_info = devices
-    socketio.emit('device_status', {"platform": platform, "connected_devices": devices})
-
-
-@app.get('/api/devices/names')
-def api_device_names():
-    return jsonify({"ok": True, "devices": _device_list_payload()})
-
-
-@app.post('/api/devices/names')
-def api_save_device_name():
-    """Add a device or rename one: {"id", "name", "platform"}."""
-    payload = request.get_json(silent=True)
-    payload = payload if isinstance(payload, dict) else {}
-    platform = payload.get("platform")
-    device_id = str(payload.get("id") or "").strip()
-    name = " ".join(str(payload.get("name") or "").split())
-    if platform not in ("android", "ios"):
-        return jsonify({"ok": False, "error": "Chọn Android hoặc iOS."}), 400
-    if platform == "ios":
-        device_id = _normalize_ios_udid(device_id)
-        if not re.fullmatch(r"[0-9A-F]{8}-[0-9A-F]{16}|[0-9a-f]{40}", device_id):
-            return jsonify({"ok": False, "error": "ID iOS (UDID) phải có 24 hoặc 40 ký tự 0-9, A-F."}), 400
-    elif not re.fullmatch(r"[A-Za-z0-9._:\-]{3,80}", device_id):
-        return jsonify({"ok": False, "error": "ID Android không đúng: lấy đúng ID mà lệnh adb devices hiện ra."}), 400
-    if not name:
-        return jsonify({"ok": False, "error": "Nhập tên device."}), 400
-    if len(name) > CUSTOM_DEVICE_NAME_MAX or re.search(r"[<>&\"`]", name):
-        return jsonify({"ok": False, "error": f"Tên tối đa {CUSTOM_DEVICE_NAME_MAX} ký tự và không có các dấu < > & \" `"}), 400
-    devices = _custom_device_names()
-    devices[device_id] = {"name": name, "platform": platform}
-    _save_custom_device_names(devices)
-    _refresh_connected_device_names()
-    return jsonify({"ok": True, "id": device_id, "devices": _device_list_payload()})
-
-
-@app.post('/api/devices/names/delete')
-def api_delete_device_name():
-    """Remove a name the user added; a built-in device goes back to its own name."""
-    payload = request.get_json(silent=True)
-    device_id = str((payload if isinstance(payload, dict) else {}).get("id") or "").strip()
-    devices = _custom_device_names()
-    if device_id not in devices:
-        return jsonify({"ok": False, "error": "Device này không nằm trong danh sách bạn đã thêm."}), 404
-    devices.pop(device_id)
-    _save_custom_device_names(devices)
-    _refresh_connected_device_names()
-    return jsonify({"ok": True, "devices": _device_list_payload()})
 
 
 # --- Package Log quick filters (user-editable, saved per machine) ---
@@ -14158,9 +13805,6 @@ def _dependencies_init_results():
 CONFIG_CHECK_LOG_TAG = "[[Firebase,RemoteConfig]] "
 CONFIG_CHECK_START_RE = re.compile(
     r'_LogConfigs: \{"label":"allConfigs","key":"([^"]+)","(value|defaultValue)":"(.*)$')
-# A config without a value is printed as null (no quotes): not the same as "".
-CONFIG_CHECK_NULL_RE = re.compile(
-    r'_LogConfigs: \{"label":"allConfigs","key":"([^"]+)","(value|defaultValue)":null\}')
 CONFIG_CHECK_ANDROID_RE = re.compile(r'\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+(\d+)\s+(\d+)\s+[VDIWEF] Unity\s*: (.*)$')
 CONFIG_CHECK_STATUSES = ("MATCH", "MATCH_SPLIT_ARTIFACT", "PARTIAL_MATCH", "DIFF", "SHEET_JSON_INVALID",
                          "MISSING_IN_BUILD", "EXTRA_IN_BUILD")
@@ -14201,33 +13845,6 @@ def _config_check_decode_ios(line):
         pos = match.end()
     out += line[pos:].encode("utf-8")
     return out.decode("utf-8", errors="replace")
-
-
-def _config_check_as_logged(text, entry):
-    """A build value as the phone logged it: non-ASCII characters back to \\M-x / \\M^x.
-
-    The comparison needs the decoded text; what the user reads must be the log's own text.
-    """
-    if not (entry or {}).get("ios_escapes"):
-        return text
-    out = []
-    for char in str(text):
-        if ord(char) < 0x80:
-            out.append(char)
-            continue
-        for byte in char.encode("utf-8", errors="replace"):
-            low = byte & 0x7F
-            out.append("\\M^" + chr(low ^ 0x40) if low < 0x20 or low == 0x7F else "\\M-" + chr(low))
-    return "".join(out)
-
-
-def _config_check_build_text(entry, text):
-    """The build value for a message, kept as logged: null stays null, an empty value is ""."""
-    if entry.get("default_null") and not text:
-        return "null"
-    if not text:
-        return '""'
-    return _config_check_as_logged(_config_check_mask_text(text[:200]), entry)
 
 
 def _config_check_minify(text):
@@ -14284,19 +13901,13 @@ def parse_config_check_log(text):
         for line in text.splitlines()
     ]
     out = {}
-    ios_escapes = re.search(r"\\M[-^]", text) is not None
     for index, line in enumerate(lines):
         match = CONFIG_CHECK_START_RE.search(line)
         if not match:
-            null = CONFIG_CHECK_NULL_RE.search(line)
-            if null:
-                entry = out.setdefault(null.group(1), {"value": None, "defaultValue": None, "split": False})
-                if null.group(2) == "defaultValue" and entry["defaultValue"] is None:
-                    entry["default_null"] = True
             continue
         key, kind, buf = match.group(1), match.group(2), match.group(3)
         entry = out.setdefault(key, {"value": None, "defaultValue": None, "split": False})
-        if entry[kind] is not None or (kind == "defaultValue" and entry.get("default_null")):
+        if entry[kind] is not None:
             continue
         if buf.endswith(CONFIG_CHECK_TRUNCATED_MARK):
             # iOS cut this line: the rest of the value is not in the log.
@@ -14314,36 +13925,21 @@ def parse_config_check_log(text):
                 continue
             if "->_LogConfigs" in part[1]:
                 break  # the next config started: this value was cut short
-            if tid is None and re.match(r'\S+->\w+: ', part[1]):
-                break  # another print of the service, not the rest of this value
             buf += part[1]
             entry["split"] = True
-        if tid is None and not buf.endswith('"}'):
-            # iOS can also cut a line without the <…> mark: the value has no end.
-            entry[kind] = _config_check_unescape_partial(buf)
-            if kind == "defaultValue":
-                entry["truncated"] = True
-            continue
         raw = buf[:-2] if buf.endswith('"}') else buf
         try:
             entry[kind] = json.loads('"' + raw + '"')
         except ValueError:
             entry[kind] = raw.replace('\\"', '"')
-    for key, (current, cuts) in _parse_config_check_get_prints(lines).items():
+    for key, current in _parse_config_check_get_prints(lines).items():
         if key in out:
             out[key]["current"] = current
-            out[key]["current_cuts"] = cuts
-    if ios_escapes:
-        for entry in out.values():
-            entry["ios_escapes"] = True
     return out
 
 
 def _parse_config_check_get_prints(lines):
-    """{key: (current value string, cuts)} from the first complete "->Get" print of each config.
-
-    cuts: the plain text just before and after each place where the log cut the value.
-    """
+    """{key: current value string} from the first complete "->Get" print of each config."""
     found = {}
     decoder = json.JSONDecoder()
     for index, line in enumerate(lines):
@@ -14358,7 +13954,6 @@ def _parse_config_check_get_prints(lines):
         prefix = f"[RemoteConfig] {repo}->Get: "
         j = index + 1
         value = None
-        cuts = []
         while value is None:
             try:
                 value = decoder.raw_decode(buf)[0]
@@ -14378,13 +13973,9 @@ def _parse_config_check_get_prints(lines):
             body = next_line[at + len(prefix):]
             if body.startswith("{"):
                 break  # a new print started: this one was cut short
-            before = re.search(r'[^\\"]*$', buf).group(0)[-20:]
-            after = re.match(r'[^\\"]*', body).group(0)[:20]
-            if before and after:
-                cuts.append((before, after))
             buf += body
         if isinstance(value, str):
-            found[key] = (value, cuts)
+            found[key] = value
     return found
 
 
@@ -14517,7 +14108,7 @@ def _config_check_dump(value):
 
 def _config_check_diff(sheet, log, path=""):
     if type(sheet) != type(log):
-        return [{"path": path or "$", "kind": "type", "sheet": sheet, "log": log}]
+        return [{"path": path or "$", "kind": "type", "sheet": type(sheet).__name__, "log": type(log).__name__}]
     out = []
     if isinstance(sheet, dict):
         for key in sorted(set(sheet) | set(log)):
@@ -14543,15 +14134,6 @@ def _config_check_spaces_only(sheet, log):
             and sheet.replace(" ", "") == log.replace(" ", ""))
 
 
-def _config_check_space_lost_at_cut(sheet, log, cuts):
-    """True when the log text only misses the space(s) at the places where the log was cut."""
-    if not _config_check_spaces_only(sheet, log):
-        return False
-    for before, after in cuts or ():
-        log = log.replace(before + after, before + " " + after, 1)
-    return sheet == log
-
-
 def _config_check_mask(path, value):
     if CONFIG_CHECK_SECRET_KEY_RE.search(str(path or "")) and value not in (None, ""):
         return "***"
@@ -14569,24 +14151,21 @@ def _config_check_mask_json(value):
     return value
 
 
-def _config_check_detail_text(item, entry=None):
+def _config_check_detail_text(item):
     sheet = _config_check_mask(item["path"], item["sheet"])
     log = _config_check_mask(item["path"], item["log"])
     # The sheet is always right: every message says what the build (log) gets wrong.
     if item["kind"] == "type":
-        kinds = {"NoneType": "null"}
-        log_type, sheet_type = (kinds.get(type(item[side]).__name__, type(item[side]).__name__) for side in ("log", "sheet"))
-        return (f"{item['path']}: build (log) sai kiểu dữ liệu, build là {log_type}, sheet là {sheet_type}: "
-                f"build = {_config_check_as_logged(_config_check_dump(log)[:160], entry)} | sheet = {_config_check_dump(sheet)[:160]}")
+        return f"{item['path']}: build (log) sai kiểu dữ liệu, build là {item['log']}, sheet là {item['sheet']}"
     if item["kind"] == "length":
         gap = item["log"] - item["sheet"]
         return (f"{item['path']}: build (log) {'dư' if gap > 0 else 'thiếu'} {abs(gap)} phần tử, "
                 f"build có {item['log']}, sheet có {item['sheet']}")
     if item["kind"] == "log_only":
-        return f"{item['path']}: build (log) dư = {_config_check_as_logged(_config_check_dump(log)[:160], entry)}, sheet không có"
+        return f"{item['path']}: build (log) dư = {_config_check_dump(log)[:160]}, sheet không có"
     if item["kind"] == "sheet_only":
         return f"{item['path']}: build (log) thiếu, sheet = {_config_check_dump(sheet)[:160]}"
-    return f"{item['path']}: build (log) sai giá trị, build = {_config_check_as_logged(_config_check_dump(log)[:160], entry)} | sheet = {_config_check_dump(sheet)[:160]}"
+    return f"{item['path']}: build (log) sai giá trị, build = {_config_check_dump(log)[:160]} | sheet = {_config_check_dump(sheet)[:160]}"
 
 
 def _config_check_mask_text(text):
@@ -14609,18 +14188,18 @@ def _config_check_extra_row(key, entry):
     value, _ = _config_check_json(text)
     if isinstance(value, (dict, list)):
         shown = _config_check_mask(key, value)
-        compact = _config_check_as_logged(json.dumps(shown, ensure_ascii=False), entry)
+        compact = json.dumps(shown, ensure_ascii=False)
         if len(compact) <= 160:
             row["detail"] = [f"Giá trị trong build = {compact}"]
         else:
             row["detail"] = [f"Giá trị trong build ({len(compact)} ký tự), bấm để xem",
-                             _config_check_as_logged(json.dumps(shown, ensure_ascii=False, indent=2), entry)]
+                             json.dumps(shown, ensure_ascii=False, indent=2)]
         row["log_json"] = value  # offered as a download, like DIFF rows
     elif str(text).strip():
         shown = _config_check_mask(key, text)
-        row["detail"] = [f"Giá trị trong build = {_config_check_as_logged(_config_check_mask_text(shown), entry) if shown != '***' else shown}"]
+        row["detail"] = [f"Giá trị trong build = {_config_check_mask_text(shown) if shown != '***' else shown}"]
     else:
-        row["detail"] = [f"Giá trị trong build = {_config_check_build_text(entry, text)}"]
+        row["detail"] = ['Giá trị trong build = ""']
     return row
 
 
@@ -14670,15 +14249,15 @@ def compare_config_check(log_cfg, sheet_values, fallback=()):
             row["truncated_in_log"] = True
             if sheet_min.startswith(log_min):
                 row["status"] = "PARTIAL_MATCH"
-                row["detail"] = [f"Log iOS bị cắt nên chỉ có {len(log_min)}/{len(sheet_min)} ký tự đầu của giá trị. "
+                row["detail"] = [f"Log iOS bị cắt (dấu <…>) nên chỉ có {len(log_min)}/{len(sheet_min)} ký tự đầu của giá trị. "
                                  "Phần có trong log khớp với sheet; phần sau không có trong log nên không kiểm được."]
             else:
                 at = next((i for i, (a, b) in enumerate(zip(sheet_min, log_min)) if a != b), min(len(sheet_min), len(log_min)))
                 row["status"] = "DIFF"
                 row["detail"] = [f"Giá trị trong build khác sheet ngay từ ký tự thứ {at + 1}: "
                                  f"sheet «{_config_check_mask_text(sheet_min[max(0, at - 30):at + 50])}…» | "
-                                 f"build «{_config_check_as_logged(_config_check_mask_text(log_min[max(0, at - 30):at + 50]), entry)}…». "
-                                 f"(Log iOS bị cắt nên chỉ so được {len(log_min)} ký tự đầu.)"]
+                                 f"build «{_config_check_mask_text(log_min[max(0, at - 30):at + 50])}…». "
+                                 f"(Log iOS bị cắt <…> nên chỉ so được {len(log_min)} ký tự đầu.)"]
             results.append(row)
             continue
         log_json, _ = _config_check_json(log_text)
@@ -14693,10 +14272,6 @@ def compare_config_check(log_cfg, sheet_values, fallback=()):
             sheet_json, sheet_error = None, f"Sai cấu trúc: cả đoạn JSON bị biến thành tên của một key ('{_config_check_mask_text(bad[:60])}...')"
         if sheet_text.strip() == log_text.strip():
             row["status"] = "MATCH"
-            if entry.get("default_null"):
-                row["detail"] = ["Giá trị trong build = null"]
-        elif entry.get("default_null") and not log_text and sheet_text.strip() == "null":
-            row["status"] = "MATCH"
         elif sheet_json is not None and isinstance(log_json, (dict, list)):
             diffs = _config_check_diff(sheet_json, log_json)
             if diffs and isinstance(current_json, type(log_json)):
@@ -14707,25 +14282,18 @@ def compare_config_check(log_cfg, sheet_values, fallback=()):
                 if confirmed:
                     row["confirmed_by_get"] = [item["path"] for item in confirmed]
                     diffs = [item for item in diffs if item not in confirmed]
-            if row.get("from_get"):
-                # Beside real differences, a space lost at a cut of the ->Get print is only noise.
-                lost = [item for item in diffs if item["kind"] == "value" and _config_check_space_lost_at_cut(
-                    item["sheet"], item["log"], entry.get("current_cuts"))]
-                if lost and len(lost) < len(diffs):
-                    row["space_lost_at_cut"] = [item["path"] for item in lost]
-                    diffs = [item for item in diffs if item not in lost]
             if not diffs:
                 row["status"] = "MATCH"
             elif all(item["kind"] == "value" and _config_check_spaces_only(item["sheet"], item["log"]) for item in diffs):
                 row["status"] = "MATCH_SPLIT_ARTIFACT"
             else:
                 row["status"] = "DIFF"
-            row["detail"] = [_config_check_detail_text(item, entry) for item in diffs]
+            row["detail"] = [_config_check_detail_text(item) for item in diffs]
         elif not sheet_text.strip():
             # An empty cell is not "use the build value": the sheet does not say what to expect.
             row["status"] = "DIFF"
             row["detail"] = ["Ô sheet trống, nhưng build có giá trị default: "
-                             + _config_check_as_logged(_config_check_mask_text(log_text[:200]), entry)]
+                             + _config_check_mask_text(log_text[:200])]
         elif sheet_json is None and isinstance(log_json, (dict, list)):
             row["status"] = "SHEET_JSON_INVALID"
             repaired, problems = _config_check_repair_sheet(sheet_text)
@@ -14739,12 +14307,12 @@ def compare_config_check(log_cfg, sheet_values, fallback=()):
                     row["detail"] = [lead + " Sửa lỗi này thì giá trị khớp với build."]
                 else:
                     row["detail"] = [lead + " Sửa lỗi này rồi vẫn khác build:"] + [
-                        _config_check_detail_text(item, entry) for item in fixed]
+                        _config_check_detail_text(item) for item in fixed]
         elif _config_check_spaces_only(sheet_text, log_text):
             row["status"] = "MATCH_SPLIT_ARTIFACT"
         else:
             row["status"] = "DIFF"
-            row["detail"] = [f"build (log) sai giá trị, build = {_config_check_build_text(entry, log_text)} | sheet = {_config_check_mask_text(sheet_text[:200])}"]
+            row["detail"] = [f"build (log) sai giá trị, build = {_config_check_mask_text(log_text[:200])} | sheet = {_config_check_mask_text(sheet_text[:200])}"]
         if row["status"] in {"DIFF", "SHEET_JSON_INVALID"} and isinstance(log_json, (dict, list)):
             row["log_json"] = log_json  # the build's value, offered as a download
         results.append(row)
@@ -18207,18 +17775,10 @@ def adb_log_reader(device_id):
             if active_log_readers.get(device_id) is reader_thread:
                 active_log_readers.pop(device_id, None)
 
-def _exited_by_itself(proc):
-    """True when the process ended without being stopped by a signal (our own terminate)."""
-    try:
-        return proc is not None and proc.wait(timeout=5) >= 0
-    except Exception:
-        return False
-
-
 def ios_log_reader(device_id):
     print(f"INFO: Starting iOS log reader for {device_id}")
     proc = None
-    is_os_trace = is_usb_relay = False
+    is_os_trace = False
     lines_seen = 0
     reader_thread = threading.current_thread()
     try:
@@ -18227,9 +17787,8 @@ def ios_log_reader(device_id):
             print("WARNING: No iOS syslog command found. Install idevicesyslog or tidevice.")
             return
         is_os_trace = IOS_OS_TRACE_BRIDGE_MARKER in " ".join(cmd)
-        is_usb_relay = IOS_USB_RELAY_BRIDGE_MARKER in " ".join(cmd)
         print(f"INFO: iOS syslog command for {device_id}: "
-              f"{'os_trace (pymobiledevice3)' if is_os_trace else 'syslog over USB (pymobiledevice3)' if is_usb_relay else ' '.join(cmd)}")
+              f"{'os_trace (pymobiledevice3)' if is_os_trace else ' '.join(cmd)}")
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -18247,7 +17806,7 @@ def ios_log_reader(device_id):
             active_ios_log_processes[device_id] = proc
             active_ios_log_started_at[device_id] = time.time()
             active_ios_log_last_seen[device_id] = time.time()
-            active_ios_log_commands[device_id] = "os_trace" if is_os_trace else "usb_relay" if is_usb_relay else os.path.basename(cmd[0])
+            active_ios_log_commands[device_id] = "os_trace" if is_os_trace else os.path.basename(cmd[0])
 
         for raw_chunk in iter(proc.stdout.readline, ''):
             if not raw_chunk:
@@ -18280,10 +17839,6 @@ def ios_log_reader(device_id):
             # reader (started by the device manager) uses tidevice instead.
             print(f"WARNING: iOS os_trace gave no logs for {device_id}; using syslog")
             ios_os_trace_failed_devices.add(device_id)
-        if is_usb_relay and lines_seen == 0 and _exited_by_itself(proc) and device_id in _list_ios_device_ids():
-            # Still on the cable but no logs (not when the cable was just pulled out).
-            print(f"WARNING: the USB syslog bridge gave no logs for {device_id}; using tidevice")
-            ios_usb_relay_failed_devices.add(device_id)
         _flush_ios_event_log_buffer(device_id)
         _safe_runtime_call("iOS Package Log NUL flush", _flush_ios_package_log_frame_buffer, device_id)
         _safe_runtime_call("iOS Package Log line flush", _flush_ios_package_log_buffer, device_id)
@@ -18313,7 +17868,6 @@ def ios_log_reader(device_id):
 
 def _restart_ios_log_readers():
     ios_os_trace_failed_devices.clear()
-    ios_usb_relay_failed_devices.clear()
     with lock:
         device_ids = set(active_ios_log_readers) | set(active_ios_log_processes)
     for device_id in device_ids:
@@ -18427,7 +17981,6 @@ def device_manager():
                     continue
                 output = subprocess.run([ADB_EXECUTABLE, 'devices'], capture_output=True, text=True, creationflags=creation_flags).stdout
                 ids = {l.split('\t')[0] for l in output.strip().split('\n')[1:] if '\tdevice' in l}
-                ids = {did for did in ids if not _adb_id_is_wifi(did)}
                 
                 with lock:
                     if generation != platform_generation or active_platform != platform:
