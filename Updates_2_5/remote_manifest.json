@@ -1,83 +1,83 @@
 {
-  "version": "2026-12-23-5-2.6.0-206013",
-  "payload_ref": "b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8",
+  "version": "2026-12-24-1-2.6.0-206014",
+  "payload_ref": "190b59a57eb9f64fc93e7b1ca386c662fcc9d302",
   "update_enabled": true,
   "update_message": "",
   "files": [
     {
       "path": "Log_checker.py",
-      "url": "https://raw.githubusercontent.com/indiezvn/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/Log_checker.py",
+      "url": "https://raw.githubusercontent.com/indiezvn/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/Log_checker.py",
       "urls": [
-        "https://github.com/indiezvn/Eventchecker/raw/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/Log_checker.py",
-        "https://raw.githubusercontent.com/indiezvn/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/Log_checker.py",
-        "https://raw.githubusercontent.com/trucbm/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/Log_checker.py",
-        "https://cdn.jsdelivr.net/gh/indiezvn/Eventchecker@b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/Log_checker.py"
+        "https://github.com/indiezvn/Eventchecker/raw/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/Log_checker.py",
+        "https://raw.githubusercontent.com/indiezvn/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/Log_checker.py",
+        "https://raw.githubusercontent.com/trucbm/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/Log_checker.py",
+        "https://cdn.jsdelivr.net/gh/indiezvn/Eventchecker@190b59a57eb9f64fc93e7b1ca386c662fcc9d302/Log_checker.py"
       ],
-      "sha256": "63980af7f1d2cef20e9187f08218ceab2f5fd9846c2c22fdd71d89eb1b2496d9"
+      "sha256": "11c67fdc9549d9341f7c38aeb212476a47389c56b7f2411ce37c6423df304918"
     },
     {
       "path": "remote_update.py",
-      "url": "https://raw.githubusercontent.com/indiezvn/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/remote_update.py",
+      "url": "https://raw.githubusercontent.com/indiezvn/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/remote_update.py",
       "urls": [
-        "https://github.com/indiezvn/Eventchecker/raw/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/remote_update.py",
-        "https://raw.githubusercontent.com/indiezvn/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/remote_update.py",
-        "https://raw.githubusercontent.com/trucbm/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/remote_update.py",
-        "https://cdn.jsdelivr.net/gh/indiezvn/Eventchecker@b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/remote_update.py"
+        "https://github.com/indiezvn/Eventchecker/raw/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/remote_update.py",
+        "https://raw.githubusercontent.com/indiezvn/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/remote_update.py",
+        "https://raw.githubusercontent.com/trucbm/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/remote_update.py",
+        "https://cdn.jsdelivr.net/gh/indiezvn/Eventchecker@190b59a57eb9f64fc93e7b1ca386c662fcc9d302/remote_update.py"
       ],
       "sha256": "04336374f0164cefc0c18f1751c799aa56e222f19edd26c00a4fde4f48e3efec"
     },
     {
       "path": "remote_update_config_v250.json",
-      "url": "https://raw.githubusercontent.com/indiezvn/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/remote_update_config_v250.json",
+      "url": "https://raw.githubusercontent.com/indiezvn/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/remote_update_config_v250.json",
       "urls": [
-        "https://github.com/indiezvn/Eventchecker/raw/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/remote_update_config_v250.json",
-        "https://raw.githubusercontent.com/indiezvn/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/remote_update_config_v250.json",
-        "https://raw.githubusercontent.com/trucbm/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/remote_update_config_v250.json",
-        "https://cdn.jsdelivr.net/gh/indiezvn/Eventchecker@b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/remote_update_config_v250.json"
+        "https://github.com/indiezvn/Eventchecker/raw/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/remote_update_config_v250.json",
+        "https://raw.githubusercontent.com/indiezvn/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/remote_update_config_v250.json",
+        "https://raw.githubusercontent.com/trucbm/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/remote_update_config_v250.json",
+        "https://cdn.jsdelivr.net/gh/indiezvn/Eventchecker@190b59a57eb9f64fc93e7b1ca386c662fcc9d302/remote_update_config_v250.json"
       ],
       "sha256": "d452e1f56c49168a34f238f95ce8dbeb6c8b456961b4d63e2d0ed9422ec21a53"
     },
     {
       "path": "services_checker/app.py",
-      "url": "https://raw.githubusercontent.com/indiezvn/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/app.py",
+      "url": "https://raw.githubusercontent.com/indiezvn/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/app.py",
       "urls": [
-        "https://github.com/indiezvn/Eventchecker/raw/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/app.py",
-        "https://raw.githubusercontent.com/indiezvn/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/app.py",
-        "https://raw.githubusercontent.com/trucbm/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/app.py",
-        "https://cdn.jsdelivr.net/gh/indiezvn/Eventchecker@b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/app.py"
+        "https://github.com/indiezvn/Eventchecker/raw/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/app.py",
+        "https://raw.githubusercontent.com/indiezvn/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/app.py",
+        "https://raw.githubusercontent.com/trucbm/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/app.py",
+        "https://cdn.jsdelivr.net/gh/indiezvn/Eventchecker@190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/app.py"
       ],
       "sha256": "979b105f0b09718c7843ebe116380196dca4e94ca1e88d985c093603954ed637"
     },
     {
       "path": "services_checker/bundletool-all-1.18.1.jar",
-      "url": "https://raw.githubusercontent.com/indiezvn/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/bundletool-all-1.18.1.jar",
+      "url": "https://raw.githubusercontent.com/indiezvn/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/bundletool-all-1.18.1.jar",
       "urls": [
-        "https://github.com/indiezvn/Eventchecker/raw/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/bundletool-all-1.18.1.jar",
-        "https://raw.githubusercontent.com/indiezvn/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/bundletool-all-1.18.1.jar",
-        "https://raw.githubusercontent.com/trucbm/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/bundletool-all-1.18.1.jar",
-        "https://cdn.jsdelivr.net/gh/indiezvn/Eventchecker@b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/bundletool-all-1.18.1.jar"
+        "https://github.com/indiezvn/Eventchecker/raw/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/bundletool-all-1.18.1.jar",
+        "https://raw.githubusercontent.com/indiezvn/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/bundletool-all-1.18.1.jar",
+        "https://raw.githubusercontent.com/trucbm/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/bundletool-all-1.18.1.jar",
+        "https://cdn.jsdelivr.net/gh/indiezvn/Eventchecker@190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/bundletool-all-1.18.1.jar"
       ],
       "sha256": "675786493983787ffa11550bdb7c0715679a44e1643f3ff980a529e9c822595c"
     },
     {
       "path": "services_checker/axml_fallback.py",
-      "url": "https://raw.githubusercontent.com/indiezvn/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/axml_fallback.py",
+      "url": "https://raw.githubusercontent.com/indiezvn/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/axml_fallback.py",
       "urls": [
-        "https://github.com/indiezvn/Eventchecker/raw/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/axml_fallback.py",
-        "https://raw.githubusercontent.com/indiezvn/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/axml_fallback.py",
-        "https://raw.githubusercontent.com/trucbm/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/axml_fallback.py",
-        "https://cdn.jsdelivr.net/gh/indiezvn/Eventchecker@b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/axml_fallback.py"
+        "https://github.com/indiezvn/Eventchecker/raw/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/axml_fallback.py",
+        "https://raw.githubusercontent.com/indiezvn/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/axml_fallback.py",
+        "https://raw.githubusercontent.com/trucbm/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/axml_fallback.py",
+        "https://cdn.jsdelivr.net/gh/indiezvn/Eventchecker@190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/axml_fallback.py"
       ],
       "sha256": "39f16591b4ff34bd5c8beb71bb0633a2bdeb2fdd0a3c3309376f91c1c5ad03bf"
     },
     {
       "path": "services_checker/my-key.keystore",
-      "url": "https://raw.githubusercontent.com/indiezvn/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/my-key.keystore",
+      "url": "https://raw.githubusercontent.com/indiezvn/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/my-key.keystore",
       "urls": [
-        "https://github.com/indiezvn/Eventchecker/raw/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/my-key.keystore",
-        "https://raw.githubusercontent.com/indiezvn/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/my-key.keystore",
-        "https://raw.githubusercontent.com/trucbm/Eventchecker/b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/my-key.keystore",
-        "https://cdn.jsdelivr.net/gh/indiezvn/Eventchecker@b9082976dcaaf40b4e06a39c1e7b58f979bf1ce8/services_checker/my-key.keystore"
+        "https://github.com/indiezvn/Eventchecker/raw/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/my-key.keystore",
+        "https://raw.githubusercontent.com/indiezvn/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/my-key.keystore",
+        "https://raw.githubusercontent.com/trucbm/Eventchecker/190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/my-key.keystore",
+        "https://cdn.jsdelivr.net/gh/indiezvn/Eventchecker@190b59a57eb9f64fc93e7b1ca386c662fcc9d302/services_checker/my-key.keystore"
       ],
       "sha256": "48c751cdf0af6d6ed98b0111f852abb988bf27b1398d6ac309c98a95d4ba5d44"
     }
