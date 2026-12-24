@@ -5,8 +5,8 @@
 # that number is MAJOR*100000 + MINOR*1000 + BUILD and must never go down.
 # The marker must stay the only vX.Y.Z(N) text in this file.
 APP_VERSION = "2.6.0"
-APP_BUILD = 16
-APP_UPDATE_MARKER = "v2.6.0(206016)"
+APP_BUILD = 17
+APP_UPDATE_MARKER = "v2.6.0(206017)"
 
 import csv
 import io
@@ -78,7 +78,8 @@ PACKAGE_LOG_PRESETS_REMOTE_URLS = [
     "https://raw.githubusercontent.com/trucbm/Eventchecker/main/package_log_presets.json",
     "https://github.com/trucbm/Eventchecker/raw/main/package_log_presets.json",
 ]
-# Device names every computer sees: live data on Git like the presets, never in a release.
+# Device names every computer sees and edits: a Google Sheet behind this script.  Computers need
+# no key or sign-in.  The file on Git is only the first list for a computer that cannot reach it.
 SHARED_DEVICE_NAMES_FILENAME = "shared_device_names.json"
 SHARED_DEVICE_NAMES_REMOTE_URLS = [
     "https://raw.githubusercontent.com/indiezvn/Eventchecker/main/shared_device_names.json",
@@ -87,6 +88,10 @@ SHARED_DEVICE_NAMES_REMOTE_URLS = [
     "https://github.com/trucbm/Eventchecker/raw/main/shared_device_names.json",
 ]
 SHARED_DEVICE_NAMES_REFRESH_SECONDS = 600
+SHARED_DEVICE_NAMES_SCRIPT_URL = os.environ.get("EVENTINSPECTOR_DEVICE_NAMES_SCRIPT_URL") or (
+    "https://script.google.com/macros/s/AKfycbyCR7b48Xh5ZNqTLyPJ0zK0IR7HehaAA4Cd3M8dLBi-Ir2q3XAChw7SnJceDO2Mx_ey/exec")
+SHARED_DEVICE_NAMES_SHEET_URL = "https://docs.google.com/spreadsheets/d/1tnLI6cJVyLAY73TKuSGKxObolkhr2Ot3fmvlXqICl8k/edit"
+SHARED_DEVICE_NAMES_SCRIPT_TIMEOUT = 30
 
 
 def _sanitize_sdk_check_presets(raw):
@@ -2415,7 +2420,7 @@ IOS_LEVELPLAY_CALLBACK_KEYS = {
     "[Ad,LevelPlay,Mrec] LevelPlayMrecWrapper->_OnAdDisplayed": "Mrec _OnAdDisplayed",
 }
 
-# --- Device names the user added (saved per machine, never part of a release) ---
+# --- Names saved on this computer only by builds (14) to (16); shown until they are shared ---
 CUSTOM_DEVICE_NAMES_FILENAME = "device_names.json"
 CUSTOM_DEVICE_NAME_MAX = 60
 _custom_device_names_lock = threading.Lock()
@@ -2423,7 +2428,7 @@ _custom_device_names_cache = {"path": None, "devices": {}}
 
 
 def _custom_device_names():
-    """{device id: {"name", "platform"}} added in the Devices popup; they win over the built-in names."""
+    """{device id: {"name", "platform"}} kept by older builds; a shared name wins over them."""
     path = os.path.join(_user_data_dir(), CUSTOM_DEVICE_NAMES_FILENAME)
     with _custom_device_names_lock:
         if _custom_device_names_cache["path"] != path:
@@ -2455,9 +2460,15 @@ def _custom_device_name(device_id):
     return (_custom_device_names().get(device_id) or {}).get("name", "")
 
 
-# --- Device names shared by every computer (Git), with the last copy kept for offline use ---
+def _forget_custom_device_name(device_id):
+    devices = _custom_device_names()
+    if devices.pop(device_id, None):
+        _save_custom_device_names(devices)
+
+
+# --- Device names shared by every computer, with the last copy kept for offline use ---
 _shared_device_names_lock = threading.Lock()
-_shared_device_names_cache = {"devices": None}
+_shared_device_names_cache = {"devices": None, "saves": 0}
 
 
 def _sanitize_shared_device_names(raw):
@@ -2492,41 +2503,95 @@ def _shared_device_names():
         return _shared_device_names_cache["devices"]
 
 
+def _use_shared_device_names(raw, devices):
+    """Show this shared list now and keep a copy for offline use."""
+    changed = devices != _shared_device_names()
+    with _shared_device_names_lock:
+        _shared_device_names_cache["devices"] = devices
+    path = os.path.join(_user_data_dir(), SHARED_DEVICE_NAMES_FILENAME)
+    if changed or not os.path.exists(path):
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp_path = f"{path}.{threading.get_ident()}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as handle:
+                json.dump(raw, handle, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, path)
+        except OSError as exc:
+            logging.warning("Could not keep the shared device names: %s", exc)
+    if changed:
+        _refresh_connected_device_names()
+
+
+def _shared_device_names_from_script(change=None):
+    """Read the list from the script, or send one change; both answer with the whole list."""
+    if change is None:
+        response = requests.get(SHARED_DEVICE_NAMES_SCRIPT_URL, timeout=SHARED_DEVICE_NAMES_SCRIPT_TIMEOUT)
+    else:
+        response = requests.post(SHARED_DEVICE_NAMES_SCRIPT_URL, json=change, timeout=SHARED_DEVICE_NAMES_SCRIPT_TIMEOUT)
+    response.raise_for_status()
+    raw = response.json()
+    if not isinstance(raw, dict):
+        raise ValueError("unexpected answer")
+    return raw
+
+
 def _refresh_shared_device_names():
-    """Read the shared list from Git. True when Git answered; otherwise the last list stays."""
+    """Read the newest shared list. True when it was read; otherwise the last list stays."""
+    if SHARED_DEVICE_NAMES_SCRIPT_URL:
+        saves = _shared_device_names_cache["saves"]
+        try:
+            raw = _shared_device_names_from_script()
+            devices = _sanitize_shared_device_names(raw) if raw.get("ok") is True else {}
+            if devices:
+                # A name saved while this read was on its way is newer than this answer.
+                if saves == _shared_device_names_cache["saves"]:
+                    _use_shared_device_names(raw, devices)
+                return True
+            logging.warning("The shared device names script gave no list: %s", raw.get("error"))
+        except Exception as exc:
+            logging.warning("Failed to read the shared device names: %s", exc)
+        if _shared_device_names():
+            return False
     for base_url in SHARED_DEVICE_NAMES_REMOTE_URLS:
         try:
-            response = requests.get(
-                f"{base_url}?cache_bust={time.time_ns()}",
-                headers={"Accept": "application/json", "Cache-Control": "no-cache, no-store, max-age=0",
-                         "Pragma": "no-cache", "Accept-Encoding": "identity"},
-                timeout=8,
-            )
+            response = requests.get(f"{base_url}?cache_bust={time.time_ns()}", timeout=8)
             response.raise_for_status()
             raw = response.json()
             devices = _sanitize_shared_device_names(raw)
         except Exception as exc:
             logging.warning("Failed to fetch shared device names from %s: %s", base_url, exc)
             continue
-        if not devices:
-            continue
-        changed = devices != _shared_device_names()
-        with _shared_device_names_lock:
-            _shared_device_names_cache["devices"] = devices
-        path = os.path.join(_user_data_dir(), SHARED_DEVICE_NAMES_FILENAME)
-        if changed or not os.path.exists(path):
-            try:
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                tmp_path = f"{path}.{threading.get_ident()}.tmp"
-                with open(tmp_path, "w", encoding="utf-8") as handle:
-                    json.dump(raw, handle, ensure_ascii=False, indent=2)
-                os.replace(tmp_path, path)
-            except OSError as exc:
-                logging.warning("Could not keep the shared device names: %s", exc)
-        if changed:
-            _refresh_connected_device_names()
-        return True
+        if devices:
+            _use_shared_device_names(raw, devices)
+            return True
     return False
+
+
+SHARED_DEVICE_NAMES_ERRORS = {
+    "busy": "đang có máy khác lưu, thử lại sau vài giây.",
+    "list_full": "danh sách chung đã đầy.",
+    "invalid_name": "tên device không đúng.",
+    "invalid_id": "Device ID không đúng.",
+}
+
+
+def _write_shared_device_name(change):
+    """Save or delete one shared name for every computer. Returns an error text, "" when saved."""
+    if not SHARED_DEVICE_NAMES_SCRIPT_URL:
+        return "Bản này chưa có link lưu chung nên chưa lưu được."
+    try:
+        raw = _shared_device_names_from_script(change)
+    except requests.exceptions.ReadTimeout:
+        return "Google trả lời quá lâu, chưa chắc đã lưu. Mở lại popup để kiểm tra."
+    except Exception as exc:
+        logging.warning("Could not save the shared device name: %s", exc)
+        return "Chưa lưu được: không kết nối được với danh sách chung. Kiểm tra mạng rồi thử lại."
+    if raw.get("ok") is not True:
+        return "Chưa lưu được: " + SHARED_DEVICE_NAMES_ERRORS.get(raw.get("error"), "danh sách chung báo lỗi, thử lại sau.")
+    with _shared_device_names_lock:
+        _shared_device_names_cache["saves"] += 1
+    _use_shared_device_names(raw, _sanitize_shared_device_names(raw))
+    return ""
 
 
 def _shared_device_names_loop():
@@ -2542,11 +2607,19 @@ def _shared_device_name(device_id):
     return (_shared_device_names().get(device_id) or {}).get("name", "")
 
 
+def _known_device_name(device_id):
+    name = _shared_device_name(device_id) or _custom_device_name(device_id)
+    if name or _shared_device_names():
+        return name
+    # The names in the code are only for a computer that never got the shared list.
+    return DEVICE_NAMES.get(device_id) or IOS_DEVICE_NAMES.get(device_id) or ""
+
+
 def get_device_name(device_id):
-    return _custom_device_name(device_id) or _shared_device_name(device_id) or DEVICE_NAMES.get(device_id) or IOS_DEVICE_NAMES.get(device_id) or device_id
+    return _known_device_name(device_id) or device_id
 
 def get_ios_device_name(device_id):
-    return _custom_device_name(device_id) or _shared_device_name(device_id) or IOS_DEVICE_NAMES.get(device_id) or "iOS Device"
+    return _known_device_name(device_id) or "iOS Device"
 
 def _short_device_id(device_id, length=8):
     if not device_id:
@@ -5251,7 +5324,7 @@ HTML_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:,"> <!-- Fix lỗi Favicon 404 -->
-    <title>Event Inspector v2.6.0 (16)</title>
+    <title>Event Inspector v2.6.0 (17)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
     <style>
@@ -5466,7 +5539,7 @@ HTML_TEMPLATE = """
                     <div>
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-xl font-bold text-gray-700">Event Inspector</h1>
-                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (16)</span>
+                            <span class="text-xs font-semibold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">v2.6.0 (17)</span>
                         </div>
                         <p class="text-sm text-gray-500">Integrates Load Ads & Event Validation.</p>
                     </div>
@@ -6472,6 +6545,7 @@ HTML_TEMPLATE = """
         <div class="bg-white rounded-xl shadow-lg p-5 flex flex-col" style="width: min(860px, 96vw); max-height: 88vh;">
             <div class="flex justify-between items-center border-b pb-3 mb-3">
                 <h2 class="text-lg font-bold text-gray-800">Devices</h2>
+                <a id="btnOpenSheet_DeviceNames" href="{{ device_names_sheet_url }}" target="_blank" rel="noopener" onclick="return openLoadAdsSheet(event, '/api/devices/open-sheet')" class="ml-auto mr-4 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 px-3 rounded shadow text-xs no-underline">Open Sheet</a>
                 <button id="closeDeviceNamesModal" type="button" class="text-gray-500 hover:text-gray-800 text-2xl font-bold leading-none" aria-label="Close">&times;</button>
             </div>
             <form id="deviceNamesForm" class="flex flex-wrap items-end gap-2 mb-2">
@@ -6489,7 +6563,7 @@ HTML_TEMPLATE = """
                 </label>
                 <button id="deviceNameSave" type="submit" class="text-sm font-semibold py-2 px-4 rounded-lg shadow-sm bg-indigo-600 hover:bg-indigo-700 text-white">Lưu</button>
             </form>
-            <p class="text-xs text-gray-500 mb-1">Chung: mọi máy đều thấy. Máy này: tên bạn thêm ở đây, chỉ máy này thấy và được ưu tiên.</p>
+            <p class="text-xs text-gray-500 mb-1">Danh sách chung của cả team. Thêm, sửa hay xóa ở đây thì mọi máy đều đổi theo (trong khoảng 10 phút).</p>
             <p id="deviceNamesMessage" class="text-xs mb-2" style="min-height: 1rem;"></p>
             <div class="overflow-auto border rounded-md">
                 <table class="w-full text-sm">
@@ -6790,11 +6864,11 @@ HTML_TEMPLATE = """
         var packageNativeFileDialog = {{ 'true' if native_file_dialog else 'false' }};
         // Load Ads "Open Sheet": a browser follows the link itself; the desktop
         // window cannot open new tabs, so the server opens the default browser.
-        function openLoadAdsSheet(event) {
+        function openLoadAdsSheet(event, api = '/api/load-ads/open-sheet') {
             if (!packageNativeFileDialog) return true;
             event.preventDefault();
             const url = event.currentTarget.href;
-            fetch('/api/load-ads/open-sheet', { method: 'POST' })
+            fetch(api, { method: 'POST' })
                 .then(r => r.json())
                 .then(data => { if (!data.ok) window.open(url, '_blank'); })
                 .catch(() => window.open(url, '_blank'));
@@ -10079,15 +10153,22 @@ HTML_TEMPLATE = """
                     <td class="py-2 px-3 font-semibold text-gray-800">${d.name ? escapeHTML(d.name) : '<span class="text-orange-500 font-normal">Chưa có tên</span>'}</td>
                     <td class="px-3 font-mono text-xs text-gray-600 break-all">${escapeHTML(d.id)}</td>
                     <td class="px-3 text-gray-600">${d.platform === 'ios' ? 'iOS' : 'Android'}</td>
-                    <td class="px-3 whitespace-nowrap text-gray-600">${d.custom ? 'Máy này' : (d.builtin ? 'Chung' : '-')}</td>
+                    <td class="px-3 whitespace-nowrap text-gray-600">${d.shared ? 'Chung' : (d.name ? '<span class="text-orange-500">Chưa chung, bấm Sửa tên rồi Lưu</span>' : '-')}</td>
                     <td class="px-3 whitespace-nowrap ${d.connected ? 'text-green-600 font-semibold' : 'text-gray-400'}">${d.connected ? 'Đang kết nối' : '-'}</td>
                     <td class="px-3 whitespace-nowrap text-right">
                         <button type="button" data-device-edit="${i}" class="text-xs font-semibold text-indigo-600 hover:underline">${d.name ? 'Sửa tên' : 'Đặt tên'}</button>
-                        ${d.custom ? `<button type="button" data-device-delete="${i}" class="ml-3 text-xs font-semibold text-red-600 hover:underline" title="${d.builtin ? 'Trả về tên trong danh sách chung' : 'Xóa khỏi danh sách'}">${d.builtin ? 'Về tên chung' : 'Xóa'}</button>` : ''}
+                        ${d.name ? `<button type="button" data-device-delete="${i}" class="ml-3 text-xs font-semibold text-red-600 hover:underline" title="Xóa khỏi danh sách chung của cả team">Xóa</button>` : ''}
                     </td>
                 </tr>`).join('');
         }
         async function requestDeviceNames(url, body) {
+            const saveBtn = document.getElementById('deviceNameSave');
+            if (body) {
+                if (saveBtn.disabled) return false;
+                saveBtn.disabled = true;
+                saveBtn.textContent = 'Đang lưu...';
+                setDeviceNamesMessage('');
+            }
             const options = body
                 ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
                 : { cache: 'no-store' };
@@ -10099,6 +10180,8 @@ HTML_TEMPLATE = """
             } catch (e) {
                 setDeviceNamesMessage('Không kết nối được với tool.');
                 return false;
+            } finally {
+                if (body) { saveBtn.disabled = false; saveBtn.textContent = 'Lưu'; }
             }
         }
         document.getElementById('openDeviceNamesBtn').addEventListener('click', () => {
@@ -10106,7 +10189,7 @@ HTML_TEMPLATE = """
             document.getElementById('deviceNamePlatform').value = activePlatform === 'ios' ? 'ios' : 'android';
             setDeviceNamesMessage('');
             deviceNamesModal.classList.remove('hidden');
-            // Show the known list at once, then the newest shared list from Git.
+            // Show the known list at once, then the newest shared list.
             requestDeviceNames('/api/devices/names').then(ok => ok && requestDeviceNames('/api/devices/names?refresh=1'));
         });
         document.getElementById('closeDeviceNamesModal').addEventListener('click', () => deviceNamesModal.classList.add('hidden'));
@@ -10121,7 +10204,7 @@ HTML_TEMPLATE = """
             if (!saved) return;
             document.getElementById('deviceNameId').value = '';
             document.getElementById('deviceNameText').value = '';
-            setDeviceNamesMessage(`Đã lưu ${name.trim()} trên máy này.`, true);
+            setDeviceNamesMessage(`Đã lưu ${name.trim()} cho cả team.`, true);
         });
         document.getElementById('deviceNamesBody').addEventListener('click', async (e) => {
             const edit = e.target.closest('[data-device-edit]');
@@ -10136,8 +10219,9 @@ HTML_TEMPLATE = """
                 input.focus();
                 input.select();
                 setDeviceNamesMessage('');
-            } else if (await requestDeviceNames('/api/devices/names/delete', { id: row.id })) {
-                setDeviceNamesMessage(row.builtin ? 'Đã trả về tên chung.' : `Đã xóa ${row.name}.`, true);
+            } else if (confirm(`Xóa ${row.name} khỏi danh sách${row.shared ? ' chung của cả team' : ''}?`)
+                && await requestDeviceNames('/api/devices/names/delete', { id: row.id })) {
+                setDeviceNamesMessage(`Đã xóa ${row.name}.`, true);
             }
         });
 
@@ -12115,20 +12199,19 @@ def ui_settings_api():
 
 
 def _device_list_payload():
-    """Every known device: shared names, names added on this computer, and connected phones without a name."""
-    custom = _custom_device_names()
+    """Every known device: shared names, names only this computer has, and connected phones without a name."""
     with lock:
         connected = {str(item.get("id")): item.get("platform") for item in connected_devices_info if item.get("id")}
-    rows = {}
-    for platform, names in (("android", DEVICE_NAMES), ("ios", IOS_DEVICE_NAMES)):
-        for device_id, name in names.items():
-            rows[device_id] = {"id": device_id, "name": name, "platform": platform, "custom": False, "builtin": True}
-    for device_id, item in _shared_device_names().items():
-        rows[device_id] = {"id": device_id, **item, "custom": False, "builtin": True}
-    for device_id, item in custom.items():
-        rows[device_id] = {"id": device_id, **item, "custom": True, "builtin": device_id in rows}
+    shared = _shared_device_names()
+    if not shared:
+        shared = {device_id: {"name": name, "platform": platform}
+                  for platform, names in (("android", DEVICE_NAMES), ("ios", IOS_DEVICE_NAMES))
+                  for device_id, name in names.items()}
+    rows = {device_id: {"id": device_id, **item, "shared": True} for device_id, item in shared.items()}
+    for device_id, item in _custom_device_names().items():
+        rows.setdefault(device_id, {"id": device_id, **item, "shared": False})
     for device_id, platform in connected.items():
-        rows.setdefault(device_id, {"id": device_id, "name": "", "platform": platform, "custom": False, "builtin": False})
+        rows.setdefault(device_id, {"id": device_id, "name": "", "platform": platform, "shared": False})
     for device_id, row in rows.items():
         row["connected"] = device_id in connected
     return sorted(rows.values(), key=lambda row: (not row["connected"], row["platform"], row["name"].casefold(), row["id"]))
@@ -12159,7 +12242,7 @@ def api_device_names():
 
 @app.post('/api/devices/names')
 def api_save_device_name():
-    """Add a device or rename one: {"id", "name", "platform"}."""
+    """Add a device or rename one for every computer: {"id", "name", "platform"}."""
     payload = request.get_json(silent=True)
     payload = payload if isinstance(payload, dict) else {}
     platform = payload.get("platform")
@@ -12177,23 +12260,27 @@ def api_save_device_name():
         return jsonify({"ok": False, "error": "Nhập tên device."}), 400
     if len(name) > CUSTOM_DEVICE_NAME_MAX or re.search(r"[<>&\"`]", name):
         return jsonify({"ok": False, "error": f"Tên tối đa {CUSTOM_DEVICE_NAME_MAX} ký tự và không có các dấu < > & \" `"}), 400
-    devices = _custom_device_names()
-    devices[device_id] = {"name": name, "platform": platform}
-    _save_custom_device_names(devices)
+    error = _write_shared_device_name({"action": "set", "id": device_id, "name": name, "platform": platform})
+    if error:
+        return jsonify({"ok": False, "error": error}), 502
+    _forget_custom_device_name(device_id)
     _refresh_connected_device_names()
     return jsonify({"ok": True, "id": device_id, "devices": _device_list_payload()})
 
 
 @app.post('/api/devices/names/delete')
 def api_delete_device_name():
-    """Remove a name the user added; a built-in device goes back to its own name."""
+    """Remove a device from the shared list for every computer."""
     payload = request.get_json(silent=True)
     device_id = str((payload if isinstance(payload, dict) else {}).get("id") or "").strip()
-    devices = _custom_device_names()
-    if device_id not in devices:
-        return jsonify({"ok": False, "error": "Device này không nằm trong danh sách bạn đã thêm."}), 404
-    devices.pop(device_id)
-    _save_custom_device_names(devices)
+    shared = _shared_device_names().get(device_id)
+    if not shared and not _custom_device_name(device_id):
+        return jsonify({"ok": False, "error": "Device này không có trong danh sách."}), 404
+    if shared:
+        error = _write_shared_device_name({"action": "delete", "id": device_id, "platform": shared["platform"]})
+        if error:
+            return jsonify({"ok": False, "error": error}), 502
+    _forget_custom_device_name(device_id)
     _refresh_connected_device_names()
     return jsonify({"ok": True, "devices": _device_list_payload()})
 
@@ -14194,6 +14281,7 @@ def index():
         package_quick_filter_defaults={p: _default_package_quick_filters(p) for p in PACKAGE_QUICK_FILTER_PLATFORMS},
         native_file_dialog=bool(webview and getattr(webview, "windows", None)),
         load_ads_sheet_url=LOAD_ADS_SHEET_URL,
+        device_names_sheet_url=SHARED_DEVICE_NAMES_SHEET_URL,
         ui_zoom_px=round(16 * ui_zoom, 2),
         ui_default_zoom=UI_DEFAULT_ZOOM,
         default_event_names=sorted(event_specific_params.keys()),
@@ -14891,9 +14979,18 @@ CONFIG_CHECK_CACHE_SIZE = 8
 
 @app.post('/api/load-ads/open-sheet')
 def api_load_ads_open_sheet():
-    """Open the Load Ads spreadsheet in the default browser (desktop app only).
+    """Open the Load Ads spreadsheet in the default browser (desktop app only)."""
+    return _open_sheet_in_browser(LOAD_ADS_SHEET_URL)
 
-    The URL is fixed on the server; nothing from the request is opened. Without
+
+@app.post('/api/devices/open-sheet')
+def api_devices_open_sheet():
+    """Open the shared device names spreadsheet in the default browser (desktop app only)."""
+    return _open_sheet_in_browser(SHARED_DEVICE_NAMES_SHEET_URL)
+
+
+def _open_sheet_in_browser(url):
+    """The URL is fixed on the server; nothing from the request is opened. Without
     an app window (the page is in a browser, maybe on another machine) the
     page opens the link itself.
     """
@@ -14901,7 +14998,7 @@ def api_load_ads_open_sheet():
         return jsonify({"ok": False})
     try:
         import webbrowser
-        opened = bool(webbrowser.open(LOAD_ADS_SHEET_URL, new=2))
+        opened = bool(webbrowser.open(url, new=2))
     except Exception:
         opened = False
     return jsonify({"ok": opened})
