@@ -57,7 +57,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 15
+RELEASE_SOURCE_BUILD = 16
 
 
 def _update_code(series, build):
@@ -1507,7 +1507,6 @@ def test_device_names_popup() -> None:
                                                             lc.active_platform, lc.socketio.emit)
     sent = []
     phone, builtin = "00008101-001405582801401E", "R94Y40MZJ5T"
-    saved_shared, lc._shared_device_names_cache["devices"] = lc._shared_device_names_cache["devices"], {}
     with tempfile.TemporaryDirectory() as tmp:
         try:
             lc._user_data_dir = lambda: tmp
@@ -1545,45 +1544,6 @@ def test_device_names_popup() -> None:
         finally:
             (lc._user_data_dir, lc.connected_devices_info, lc.active_platform, lc.socketio.emit) = (
                 saved_dir, saved_devices, saved_platform, saved_emit)
-            lc._custom_device_names_cache.update(path=None, devices={})
-            lc._shared_device_names_cache["devices"] = saved_shared
-
-
-def test_shared_device_names() -> None:
-    """The shared list comes from Git, survives offline, and a name added on this computer wins."""
-    data = json.loads((ROOT / "shared_device_names.json").read_text(encoding="utf-8"))
-    shared = lc._sanitize_shared_device_names(data)
-    _assert_equal(len(shared), len(data["devices"]), "every shared device must be valid and listed once")
-    for names, platform in ((lc.DEVICE_NAMES, "android"), (lc.IOS_DEVICE_NAMES, "ios")):
-        _assert(all(shared.get(i, {}).get("platform") == platform for i in names), "the shared list keeps the devices known before")
-    saved = (lc._user_data_dir, lc.requests.get, lc._shared_device_names_cache["devices"], lc.connected_devices_info)
-    phone = "00008101-001405582801401E"
-
-    class Reply:
-        def __init__(self, body): self.body = body
-        def raise_for_status(self): pass
-        def json(self): return self.body
-    def offline(url, **kw): raise OSError("offline")
-    with tempfile.TemporaryDirectory() as tmp:
-        try:
-            lc._user_data_dir, lc.connected_devices_info = (lambda: tmp), []
-            lc._shared_device_names_cache["devices"] = {}
-            lc.requests.get = lambda url, **kw: Reply({"devices": [
-                {"id": phone.lower(), "name": "Team phone", "platform": "ios"}, {"id": "BAD", "name": "<b>", "platform": "android"}, 5]})
-            row = next(d for d in lc.app.test_client().get("/api/devices/names?refresh=1").get_json()["devices"] if d["id"] == phone)
-            _assert_equal((row["name"], row["custom"], row["builtin"]), ("Team phone", False, True), "a shared name is listed")
-            _assert_equal(lc.get_ios_device_name(phone), "Team phone", "a shared name is used")
-            _assert("BAD" not in lc._shared_device_names(), "names with markup are refused")
-            for broken in (offline, lambda url, **kw: Reply({}), lambda url, **kw: Reply([])):
-                lc.requests.get = broken
-                _assert(not lc._refresh_shared_device_names(), "no list from Git")
-                _assert_equal(lc.get_ios_device_name(phone), "Team phone", "the last shared list stays")
-            lc._shared_device_names_cache["devices"] = None
-            _assert_equal(lc.get_ios_device_name(phone), "Team phone", "the kept copy is used after an offline restart")
-            lc._save_custom_device_names({phone: {"name": "Mine", "platform": "ios"}})
-            _assert_equal(lc.get_ios_device_name(phone), "Mine", "the name added on this computer wins")
-        finally:
-            (lc._user_data_dir, lc.requests.get, lc._shared_device_names_cache["devices"], lc.connected_devices_info) = saved
             lc._custom_device_names_cache.update(path=None, devices={})
 
 
@@ -4941,7 +4901,6 @@ def test_preset_revert_protection_contract() -> None:
         "services_checker/dependencies_ios_check_presets.json",
         "services_checker/dependencies_ios_lib_mapping.json",
         "services_checker/dependencies_ios_report_mapping.json",
-        "shared_device_names.json",
     )
     snapshot_index = script.index("snapshot_protected_presets")
     reset_index = script.index('git reset --hard "$commit"')
@@ -6905,7 +6864,6 @@ def test_canonical_manifest_build_contract() -> None:
         "services_checker/dependencies_ios_check_presets.json",
         "services_checker/dependencies_ios_lib_mapping.json",
         "services_checker/dependencies_ios_report_mapping.json",
-        "shared_device_names.json",
     }
     manifest_paths = {str(item.get("path") or "").strip() for item in manifest.get("files") or []}
     _assert(not (manifest_paths & protected_preset_paths), "release manifest must not ship preset data")
@@ -6968,7 +6926,6 @@ def test_update_flow_canonical_v25() -> None:
                 "services_checker/dependencies_ios_check_presets.json",
                 "services_checker/dependencies_ios_lib_mapping.json",
                 "services_checker/dependencies_ios_report_mapping.json",
-                "shared_device_names.json",
             ):
                 _assert(
                     not os.path.exists(os.path.join(prepared["update_dir"], *preset_path.split("/"))),
@@ -8495,7 +8452,6 @@ TESTS: List[Callable[[], None]] = [
     test_ios_reader_singleton_contract,
     test_ios_transport_fallback_contract,
     test_device_names_popup,
-    test_shared_device_names,
     test_popup_keyboard,
     test_usb_only_device_readers,
     test_ios_full_log_launch,
