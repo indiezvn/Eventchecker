@@ -57,7 +57,7 @@ ROLLBACK_SOURCE_BUILD = 56
 # source.  Users see "vSERIES (BUILD)"; the update code is
 # MAJOR*100000 + MINOR*1000 + BUILD and only ever grows.
 RELEASE_SOURCE_SERIES = "2.6.0"
-RELEASE_SOURCE_BUILD = 16
+RELEASE_SOURCE_BUILD = 17
 
 
 def _update_code(series, build):
@@ -5194,27 +5194,8 @@ def test_macos_restart_relaunches_through_launchservices() -> None:
         _assert_equal(argv[:3], ["/bin/sh", "-c", lc.MACOS_RELAUNCH_SCRIPT], "Mac restart must go through the relaunch script")
         _assert_equal(argv[4:], [str(os.getpid()), "/Applications/EventInspector.app"], "relauncher must wait for this process and open the bundle")
         _assert(kwargs.get("start_new_session") is True, "relauncher must outlive the app process")
-        _assert('kill -0 "$1"' in lc.MACOS_RELAUNCH_SCRIPT and '/usr/bin/open -a "$2"' in lc.MACOS_RELAUNCH_SCRIPT,
+        _assert('kill -0 "$1"' in lc.MACOS_RELAUNCH_SCRIPT and 'exec /usr/bin/open -a "$2"' in lc.MACOS_RELAUNCH_SCRIPT,
                 "relauncher must wait for the old process, then open the bundle")
-        if os.name != "nt":
-            # `open` fails once (-600), then claims success without an app, then works.
-            with tempfile.TemporaryDirectory() as tmp:
-                count, bundle = os.path.join(tmp, "count"), os.path.join(tmp, "My App.app")
-                stubs = {"open": f'echo "$2" >> "{count}"; [ "$(wc -l < "{count}")" -gt 1 ]',
-                         "ps": f'[ "$(wc -l < "{count}")" -gt 2 ] && echo "{bundle}/Contents/MacOS/My App"; true'}
-                script = lc.MACOS_RELAUNCH_SCRIPT.replace("sleep 0.5", "sleep 0").replace("sleep 1;", "sleep 0;")
-                for name, body in stubs.items():
-                    path = os.path.join(tmp, name)
-                    with open(path, "w", encoding="utf-8") as handle:
-                        handle.write("#!/bin/sh\n" + body + "\n")
-                    os.chmod(path, 0o755)
-                    script = script.replace({"open": "/usr/bin/open", "ps": "/bin/ps"}[name], f'"{path}"')
-                lc.subprocess.Popen = original[0]
-                done = subprocess.run(["/bin/sh", "-c", script, "relaunch", "99999999", bundle], capture_output=True, timeout=30)
-                with open(count, encoding="utf-8") as handle:
-                    opened = handle.read().splitlines()
-                _assert_equal((done.returncode, opened), (0, [bundle] * 3), "relauncher must open again until the app runs, then stop")
-                lc.subprocess.Popen = fake_popen
 
         calls.clear()
         os.environ["EVENTINSPECTOR_RESTART_CMD"] = "/usr/bin/python3"
