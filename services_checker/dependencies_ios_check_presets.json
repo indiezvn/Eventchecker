@@ -142,7 +142,7 @@
       "61\tOdeeo\t3.12.0\t\t\tChecker",
       "62\tAdjust\t5.9.0\t\t\tSDK Check",
       "63\tFacebook SDK\t19.0.1\t19.0.1\t\tSDK Check",
-      "64\tAppMetrica\t\t7.0.0\t\tChecker",
+      "64\tAppMetrica\t\t7.1.0\t\tChecker",
       "65\tGoogle UMP Plugin\t11.7.0\t\t\tGitlab",
       "66\tGoogle UMP SDK\t\t3.1.0\t\tChecker",
       "67\tFirebase Analytics\t\t13.3.0\t\tSDK Check",
