@@ -1,0 +1,19 @@
+{
+  "devices": [
+    {"id": "R94Y40MZJ5T", "name": "SS A16", "platform": "android"},
+    {"id": "RFCX30DPW6D", "name": "SS A35", "platform": "android"},
+    {"id": "FMAEAYHIQ8FEYXPN", "name": "OPPO A18", "platform": "android"},
+    {"id": "ZY226DFRH2", "name": "Moto Z4", "platform": "android"},
+    {"id": "R5CR1282PAK", "name": "SS S21", "platform": "android"},
+    {"id": "F6QCCAGIRSQOVGFQ", "name": "Redmi A3", "platform": "android"},
+    {"id": "7ec7bca6", "name": "Xiaomi 13 Lite", "platform": "android"},
+    {"id": "eb6b13cc453f5a53ef07ff7149858a8635d18c10", "name": "Iphone X", "platform": "ios"},
+    {"id": "00008030-000D54412EC0802E", "name": "Iphone 11 pro", "platform": "ios"},
+    {"id": "00008120-001C0D3C0C61A01E", "name": "Iphone 15", "platform": "ios"},
+    {"id": "00008020-001D70442113802E", "name": "Ipad Air", "platform": "ios"},
+    {"id": "00008030-0009398422F3C02E", "name": "Ipad Gen 9", "platform": "ios"},
+    {"id": "c1ae4200716a97b5b92a377a255d80fc002e7908", "name": "7 Plus white", "platform": "ios"},
+    {"id": "2327f3aecd8ddc636571c6a8572f87f4fdbcfac0", "name": "7 Plus black", "platform": "ios"},
+    {"id": "00008101-001405582801401E", "name": "Iphone 12", "platform": "ios"}
+  ]
+}
